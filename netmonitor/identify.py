@@ -565,7 +565,7 @@ def identify_one(ip: str, mac: str, open_ports: list[int], ssdp: dict | None,
     if ip == gateway_ip:
         ev.add({"Network gear": 10}, "It is your network's gateway (router)", "Router")
     if ip == local_ip:
-        ev.add({"Computer": 10}, "This is the PC running netmon", "This PC")
+        ev.add({"Computer": 10}, "This is the computer running netmon", plat.HOST_LABEL)
         names.append(socket.gethostname())
 
     if vendor:

@@ -58,8 +58,68 @@ class LinuxParsersTest(unittest.TestCase):
         self.assertEqual(linux.ping_cmd("1.2.3.4", 500), ["ping", "-c", "1", "-W", "1", "1.2.3.4"])
 
     def test_unfinished_parts_say_so(self):
-        with self.assertRaisesRegex(NotImplementedError, "Phase 2"):
+        with self.assertRaisesRegex(NotImplementedError, "Windows|Linux"):
             linux.connections()
+
+    def test_ss_sockets(self):
+        rows = linux.parse_ss(fixture("ss.txt"))
+        self.assertEqual(len(rows), 8)  # TIME-WAIT skipped
+        self.assertEqual(rows[0], {"state": "Listen", "la": "0.0.0.0", "lp": 22, "ra": "0.0.0.0", "rp": 0,
+                                   "pid": 612, "proc": "sshd"})
+        self.assertEqual((rows[2]["la"], rows[2]["lp"]), ("::", 22))
+        self.assertEqual((rows[3]["la"], rows[3]["proc"], rows[3]["pid"]), ("::", "unknown program", None))
+        self.assertEqual(rows[4]["la"], "127.0.0.53")  # %lo dropped
+        self.assertEqual((rows[5]["state"], rows[5]["ra"], rows[5]["rp"], rows[5]["pid"]),
+                         ("Established", "192.168.50.10", 53122, 1500))
+        self.assertEqual((rows[7]["la"], rows[7]["ra"]), ("192.168.50.2", "192.168.50.10"))  # mapped IPv4
+
+    def test_sshd_journal(self):
+        events = linux.parse_sshd_journal(fixture("journal_sshd.json"))
+        self.assertEqual([(e["user"], e["ip"]) for e in events],
+                         [("pi", "192.168.50.66"), ("admin", "203.0.113.9"), ("oracle", "203.0.113.9")])
+        self.assertTrue(all(e["t"] and e["type"] == "ssh" for e in events))
+
+    def test_systemd_units_as_tasks(self):
+        tasks = linux.tasks_from_units(linux.parse_systemctl_show(fixture("systemctl_show.txt")))
+        scan, web = tasks
+        self.assertEqual((scan["name"], scan["state"], scan["result"]), ("netmon", "Ready", 0))
+        self.assertTrue(scan["next"] and scan["last"])
+        self.assertEqual(scan["desc"], "network scan, every 15 min")
+        self.assertTrue(web["missing"])
+
+    def test_throttled(self):
+        self.assertEqual(linux.parse_throttled("throttled=0x50005\n"), 0x50005)
+        self.assertIsNone(linux.parse_throttled(""))
+        self.assertEqual(linux.describe_throttled(0x10001), ["under-voltage now", "under-voltage since boot"])
+        self.assertEqual(linux.describe_throttled(0), [])
+
+    def test_health_runs_anywhere(self):
+        import tempfile
+        h = linux.health(__import__("pathlib").Path(tempfile.gettempdir()))
+        self.assertIn("disk_used_pct", h)
+        self.assertIn("temp_c", h)
+
+    def test_secrets_are_stored_as_is(self):
+        self.assertEqual(linux.unprotect(linux.protect(b"x", "p"), "p"), b"x")
+
+    def test_same_interface_as_windows(self):
+        import ast
+        from pathlib import Path
+        root = Path(linux.__file__).parent
+        names = lambda f: {n.name for n in ast.parse((root / f).read_text(encoding="utf-8")).body
+                           if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")} | \
+                          {t.id for n in ast.parse((root / f).read_text(encoding="utf-8")).body
+                           if isinstance(n, (ast.Assign, ast.AnnAssign))
+                           for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+                           if isinstance(t, ast.Name) and t.id.isupper()}
+        needed = {"NAME", "SELF_NAME", "HOST_LABEL", "LOGON_KIND", "TRAFFIC_WATCHER", "SYSTEM_PIDS", "ELEVATION_TIP",
+                  "UNKNOWN_PROGRAM", "run", "is_admin", "single_instance", "toast", "open_app_window",
+                  "scheduled_tasks", "health", "local_addresses", "get_network", "ping_cmd", "read_neighbors",
+                  "get_tcp", "connections", "process_path", "process_names", "service_path", "program_name",
+                  "display_name", "risky_location", "check_signatures", "dns_cache", "failed_logons",
+                  "protect", "unprotect"}
+        self.assertFalse(needed - names("linux.py"), "missing on Linux")
+        self.assertFalse(needed - names("windows.py"), "missing on Windows")
 
 
 if __name__ == "__main__":

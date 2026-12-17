@@ -54,7 +54,8 @@ class WatcherTest(DataDirTest):
         self.w.tick([conn(100, "185.220.101.66", 443)])
         (a,) = store.read_alerts()
         self.assertEqual((a["sev"], a["source"]), ("HIGH", "Traffic"))
-        self.assertIn("good.exe is connected to 185.220.101.66:443, a Feodo Tracker", a["msg"])
+        name = traffic.plat.display_name(PROCS[100][0], "good")  # "good.exe" on Windows
+        self.assertIn(f"{name} is connected to 185.220.101.66:443, a Feodo Tracker", a["msg"])
 
     def test_ignored_signed_program_skips_threat_lists(self):
         store.set_ignored("good", True)

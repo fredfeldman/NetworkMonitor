@@ -10,7 +10,7 @@ from tests.helpers import DataDirTest
 
 # Every key ui.html reads from /api/state (unchanged by the refactor).
 STATE_KEYS = {"devices", "listeners", "network", "system", "alerts", "last_scan", "gateway", "scanning",
-              "traffic", "router", "scan_error"}
+              "traffic", "router", "scan_error", "host"}
 DEVICE_KEYS = {"mac", "ip", "ips", "name", "hostname", "category", "notes", "status", "first_seen", "last_seen",
                "online", "random", "router", "ident", "identifying"}
 

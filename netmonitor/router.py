@@ -2,8 +2,9 @@
 """
 router.py - reads AiProtection status from an ASUS router.
 
-The router login is stored in data/router.cred, encrypted by the platform layer (Windows
-DPAPI: only your Windows account on this PC can decrypt it). It is only ever sent over HTTPS
+The router login is stored in data/router.cred. On Windows it is encrypted with DPAPI, so
+only your Windows account on this PC can decrypt it; on the Pi the file is readable only
+by the netmon service account (mode 600). It is only ever sent over HTTPS
 (port 8443), and the router's certificate is pinned the first time we connect, so a
 device impersonating the router can't collect the password.
 
@@ -17,6 +18,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
 import ssl
@@ -104,7 +106,8 @@ def forget_login() -> None:
 def _write(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{time.time_ns()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    # Owner-only (mode 600): on Linux this is what protects the saved login.
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=1)
     tmp.replace(path)
 

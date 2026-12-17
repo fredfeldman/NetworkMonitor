@@ -81,7 +81,7 @@ The dashboard's Overview has an **AiProtection** panel. Click **Set up** and ent
 If AiProtection or any protection is off, the Overview's attention list says so. Turn protections on at `https://<router>:8443` > **AiProtection**.
 
 **How the login is protected:**
-- It is encrypted with Windows (DPAPI) in `data/router.cred`, so only your Windows account on this PC can decrypt it.
+- It is encrypted with Windows (DPAPI) in `data/router.cred`, so only your Windows account on this PC can decrypt it. On a Pi the file is readable only by the `netmon` service account.
 - It is only ever sent to the router over HTTPS (port 8443). The router's certificate is remembered on first use. If it ever changes, the login is **not** sent and the panel warns you, because something may be impersonating the router. If you reset or updated the router, just save the login again.
 - After a wrong password, a login lockout or a CAPTCHA request, it stops trying until you save the login again, so it can't lock you out of your router.
 - The ASUS router allows one admin session at a time, so a check may sign you out of the router's web page if you have it open.
@@ -222,6 +222,24 @@ To remove the task:
 ```powershell
 Unregister-ScheduledTask -TaskName netmon -Confirm:$false
 ```
+
+## Running it on a Raspberry Pi
+
+On a Pi, netmon runs as two background services: a scan every 15 minutes, and the dashboard, always on and reachable from any computer on your network over HTTPS, with a password. The per-program traffic watcher is Windows-only.
+
+Requires Raspberry Pi OS Bookworm or later (Python 3.11+). Copy this folder to the Pi, then:
+
+```sh
+sudo ./deploy/pi/install.sh
+```
+
+It asks for a dashboard password, starts both services and prints the dashboard address (for example `https://192.168.50.2:8765`). The certificate belongs to the Pi itself, so your browser warns that it isn't trusted the first time. Check the fingerprint the installer printed, then continue.
+
+To bring over the names, notes and trust decisions you made on Windows, copy `data\netmon.db` from the PC to the Pi and add `--import-devices netmon.db` to the install command (running the installer again later works too). Names you already set on the Pi are kept unless you add `--overwrite`.
+
+On the Pi, use the `netmon` command instead of `python netmon.py`: `netmon devices`, `netmon trust MAC --name "..."`, `netmon password`, `netmon router status`, `netmon status`, `netmon log -f`. Set up the router login from the dashboard, as on Windows. Settings are in `/etc/netmon/netmon.toml`; restart with `sudo systemctl restart netmon-web` after changing them. To update, copy the new version over and run the installer again; your data and settings are kept. To remove it, run `sudo ./deploy/pi/uninstall.sh` (add `--purge` to delete the data too).
+
+The services run under their own `netmon` account, which can't log in, can't use sudo and can write only to `/var/lib/netmon`. Being in the `systemd-journal` group lets them see failed SSH logins. The saved router login (`router.cred`) is readable only by that account; Linux has no equivalent of Windows' per-user encryption for it.
 
 ## Where things are
 

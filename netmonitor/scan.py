@@ -232,7 +232,7 @@ def check_listeners(state, alerts, tcp, first_run):
                                      f"{port} ({', '.join(addrs)}). If expected: python netmon.py baseline")
         listeners[key]["last_seen"] = ts
         if port in RISKY_LISTEN_PORTS:
-            alerts.add("MEDIUM", f"{RISKY_LISTEN_PORTS[port]} is open on this PC (TCP {port}, {proc}). "
+            alerts.add("MEDIUM", f"{RISKY_LISTEN_PORTS[port]} is open on {plat.SELF_NAME} (TCP {port}, {proc}). "
                                  "Turn it off if you don't use it, and never forward it on your router.",
                        key=f"risky:{port}")
     alerts.clear("risky:")
@@ -249,7 +249,7 @@ def check_connections(state, alerts, tcp):
                                "Legitimate software rarely uses this port.",
                        key=f"conn:{proc}:{ra}:{rp}")
         if lp in REMOTE_ADMIN_PORTS and is_public(ra):
-            alerts.add("HIGH", f"Someone on the internet ({ra}) is connected to this PC's remote-access "
+            alerts.add("HIGH", f"Someone on the internet ({ra}) is connected to {plat.SELF_NAME}'s remote-access "
                                f"port {lp} ({proc}). If this isn't you, disconnect from the network now.",
                        key=f"inbound:{ra}:{lp}")
     alerts.clear("conn:")
@@ -266,7 +266,7 @@ def summarize_logons(events: list[dict], since: datetime) -> tuple[str, str] | N
     summary = ", ".join(f"{ip} x{n}" for ip, n in sorted(sources.items(), key=lambda kv: -kv[1])[:5])
     users = sorted({e.get("user") or "?" for e in events})[:5]
     sev = "HIGH" if len(events) >= 5 else "INFO"
-    return sev, (f"{len(events)} failed Windows logon(s) since {since:%Y-%m-%d %H:%M} "
+    return sev, (f"{len(events)} failed {plat.LOGON_KIND}(s) since {since:%Y-%m-%d %H:%M} "
                  f"for {', '.join(users)} from {summary}.")
 
 
@@ -285,6 +285,31 @@ def check_logons(state, alerts):
     found = summarize_logons(events, since)
     if found:
         alerts.add(*found)
+
+
+DISK_FULL_PCT = 90
+HOT_C = 80
+
+
+def check_health(state, alerts, health: dict):
+    """The monitor's own machine: a full disk or an overheating, under-powered Pi
+    quietly stops it from working."""
+    state["health"] = health
+    disk = health.get("disk_used_pct")
+    if disk is not None and disk >= DISK_FULL_PCT:
+        alerts.add("MEDIUM", f"The disk holding netmon's data is {disk:.0f}% full "
+                             f"({health.get('disk_free_gb', '?')} GB free). Free some space or netmon will stop "
+                             "recording.", key="health:disk")
+    temp = health.get("temp_c")
+    if temp is not None and temp >= HOT_C:
+        alerts.add("MEDIUM", f"{plat.SELF_NAME.capitalize()} is running hot ({temp:.0f} °C). Check its cooler and "
+                             "airflow; it slows itself down above 80 °C.", key="health:temp")
+    bits = health.get("throttled") or 0
+    if bits & 0x10001:
+        alerts.add("MEDIUM", f"{plat.SELF_NAME.capitalize()}'s power supply is too weak (under-voltage detected). "
+                             "Use the official 27 W USB-C supply; low power causes crashes and corrupted data.",
+                   key="health:power")
+    alerts.clear("health:")
 
 
 def check_router(state, alerts, net):
@@ -332,6 +357,7 @@ def do_scan(args, state, accept: bool = False) -> Alerts:
     check_connections(state, alerts, tcp)
     check_router(state, alerts, net)
     check_logons(state, alerts)
+    check_health(state, alerts, plat.health(config.data_dir()))
 
     state["last_scan"] = now_iso()
     untrusted = [m for m, d in state["devices"].items() if not d.get("trusted")]
@@ -469,10 +495,16 @@ def cmd_baseline(args):
     print("Baseline saved: current router, DNS, devices and listening ports are now treated as normal.")
 
 
+def cmd_import_devices(args):
+    """Copy your names, notes and trust decisions from another netmon database
+    (for example the Windows PC's data/netmon.db) into this one."""
+    n_new, n_upd = store.import_devices(args.db, overwrite=args.overwrite)
+    print(f"Imported {n_new} new device(s); updated {n_upd} existing one(s)"
+          f"{'' if args.overwrite else ' (only where this database had no name, notes or decision yet)'}.")
+
+
 def main(argv=None):
     os.system("")  # enable ANSI colours in the Windows console
-    if plat.NAME != "windows":
-        sys.exit("netmon runs on Windows for now; Raspberry Pi support arrives in Phase 2 (see PLAN.md).")
     p = argparse.ArgumentParser(prog="netmon.py", description="Home network intrusion monitor.")
     p.add_argument("--no-toast", action="store_true", help="don't show desktop notifications")
     p.add_argument("--no-identify", action="store_true", help="skip identifying new devices during scans")
@@ -498,5 +530,9 @@ def main(argv=None):
     u = sub.add_parser("update-vendors", help="refresh the MAC manufacturer list (weekly at most)")
     u.add_argument("--force", action="store_true")
     u.set_defaults(func=cmd_update_vendors)
+    im = sub.add_parser("import-devices", help="copy device names and decisions from another netmon.db")
+    im.add_argument("db", help="path to the other netmon.db (e.g. copied from the Windows PC)")
+    im.add_argument("--overwrite", action="store_true", help="replace names/decisions already set here")
+    im.set_defaults(func=cmd_import_devices)
     args = p.parse_args(argv)
     args.func(args)

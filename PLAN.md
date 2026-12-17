@@ -79,18 +79,18 @@ Code layout. Phase 1 built everything not marked *later*; those parts arrive wit
 netmon.py, traffic.py, app.py, router.py   entry points (scheduled tasks and shortcuts use these)
 netmonitor/
   core/        config (netmon.toml), db (SQLite schema, import of the old JSON), store (all SQL), alerts, util
-  platform/    windows.py (PowerShell, iphlpapi, DPAPI, toasts, Task Scheduler), linux.py (iproute2; rest in Phase 2)
+  platform/    windows.py (PowerShell, iphlpapi, DPAPI, toasts, Task Scheduler), linux.py (iproute2, ss, journald, systemd)
   scan.py      network scan and its checks          traffic.py   per-program traffic watcher (Windows)
   identify.py  device identification                threats.py   threat lists
-  router.py    ASUS AiProtection                    web/         app.py + ui.html
+  router.py    ASUS AiProtection                    web/         app.py + ui.html + auth.py (sign-in)
   collectors/  later: suricata_eve, pihole, router_syslog
   detectors/   later: flow-based behaviour checks (Phase 5)
   notify/      later: ntfy, telegram, email (Phase 6)
-deploy/pi/     later: install.sh, systemd units, suricata overrides
+deploy/pi/     install.sh, uninstall.sh, netmon command, systemd units (later: suricata overrides)
 tests/         unittest suite with recorded fixtures (no installs needed)
 ```
 
-Native services under **systemd**, no Docker: Suricata from apt, Pi-hole from its installer, and netmon in a Python venv. That keeps capture performance high and makes debugging simpler on a Pi.
+Native services under **systemd**, no Docker: Suricata from apt, Pi-hole from its installer, and netmon on the system Python (it uses only the standard library, so it needs no venv). That keeps capture performance high and makes debugging simpler on a Pi.
 
 ## Phases
 
@@ -112,14 +112,15 @@ Each phase ends with something working that you can use.
 - `platform/linux.py` already parses `ip route`, `ip addr`, `ip neigh` and `resolv.conf`; everything else there raises a clear "Phase 2" error.
 - **Verified** on a copy of the real data: import counts match, a real scan found 45 devices, the watcher read the live connection table, and every dashboard tab works with the same JSON as before.
 
-### Phase 2: netmon running on the Pi (2 days)
+### Phase 2: netmon running on the Pi: BUILT (2026-12-17), waiting to deploy
 
-- Write `platform/linux.py`: ping sweep, `ip neigh`, `ip route`, `ss -tunap` for the Pi's own sockets, and `/etc/resolv.conf`.
-- Port the ping and arp details in `identify.py`. Add the optional `nmap` and `arping` paths where they help.
-- Write `deploy/pi/install.sh` (venv, user, directories, systemd units `netmon-scan.timer`, `netmon-web.service`).
-- Dashboard listens on eth0 with a **login** (password hash in config, session cookie, CSRF token on POSTs). The current version relies on 127.0.0.1-only access, which no longer applies once it is reachable over the LAN.
-- Add self-checks for the Pi itself: SSH brute force from the journal, new listening services, disk space, CPU temperature.
-- **Done when:** the Pi runs scans every 15 minutes, finds and identifies all devices, and the dashboard opens from your PC's browser at `http://192.168.50.2:8765` after login.
+Built on branch `phase2` and tested on Windows and in WSL Ubuntu. Deploying to the Pi is the remaining step.
+
+- `platform/linux.py` is complete for the scan and dashboard: `ip` for the network, `ss` for the Pi's own listening ports, the journal for failed SSH logins, systemd for the background-tasks panel, and `/sys` and `vcgencmd` for health. The per-program traffic watcher stays Windows-only; on the Pi, Suricata covers every device instead (Phase 4).
+- Dashboard: listens on the LAN over **HTTPS** with a **password** (`netmon password`; PBKDF2 hash in the database; HttpOnly, SameSite=Strict, Secure session cookie; 5 wrong passwords per address locks it for 15 minutes and raises an alert). The POST guard (custom header + JSON) stays, and SameSite=Strict covers the login form. A host-name allow-list (the Pi's names and addresses plus `allowed_hosts`) keeps blocking DNS rebinding. It refuses to listen on the LAN without a password. The page shows "This Pi", hides Windows-only parts, and has Sign out.
+- Pi self-checks in every scan: failed SSH logins, new listening ports, disk ≥ 90 % full, temperature ≥ 80 °C, under-voltage. Each alerts once and re-arms when fixed.
+- `deploy/pi/install.sh`: a `netmon` service account, code in `/opt/netmon`, data in `/var/lib/netmon`, settings and a self-signed certificate in `/etc/netmon`, sandboxed units `netmon-scan.timer` (every 15 min) and `netmon-web.service` (`systemd-analyze security`: 2.0 OK), a `netmon` command, and `--import-devices` to carry over the Windows device names and decisions. `uninstall.sh` removes it (`--purge` also deletes data).
+- **Done when:** the Pi runs scans every 15 minutes, finds and identifies all devices, and the dashboard opens from your PC's browser at `https://<pi>:8765` after login.
 
 ### Phase 3: DNS visibility with Pi-hole (1–2 days)
 

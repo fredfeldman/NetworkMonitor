@@ -116,6 +116,37 @@ def forget_device(mac: str) -> bool:
         return True
 
 
+def import_devices(path, overwrite: bool = False) -> tuple[int, int]:
+    """Copy devices from another netmon database: names, categories, notes, trust/blocked
+    and identification. Scan data (IPs, last seen) is copied only for devices new here.
+    Returns (added, updated)."""
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    src.row_factory = sqlite3.Row
+    try:
+        rows = src.execute("SELECT * FROM devices").fetchall()
+    finally:
+        src.close()
+    added = updated = 0
+    with session(write=True) as c:
+        for r in rows:
+            mine = c.execute("SELECT * FROM devices WHERE mac = ?", (r["mac"],)).fetchone()
+            if mine is None:
+                c.execute("INSERT INTO devices (mac, name, category, notes, trusted, blocked, edited, hostname, "
+                          "first_seen, last_seen, last_ip, ips, ident) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          tuple(r[k] for k in ("mac", "name", "category", "notes", "trusted", "blocked", "edited",
+                                               "hostname", "first_seen", "last_seen", "last_ip", "ips", "ident")))
+                added += 1
+                continue
+            undecided = not (mine["name"] or mine["notes"] or mine["category"] or mine["edited"])
+            if overwrite or undecided:
+                c.execute("UPDATE devices SET name = ?, category = ?, notes = ?, trusted = ?, blocked = ?, edited = ?, "
+                          "ident = COALESCE(ident, ?) WHERE mac = ?",
+                          (r["name"], r["category"], r["notes"], r["trusted"], r["blocked"], r["edited"] or now_iso(),
+                           r["ident"], r["mac"]))
+                updated += 1
+    return added, updated
+
+
 # --------------------------------------------------------------------------- listeners
 
 def load_listeners() -> dict[str, dict]:
@@ -173,6 +204,8 @@ def save_scan_state(state: dict) -> None:
         _set_kv(c, "scan", {k: state.get(k) for k in ("last_scan", "scan_started", "last_logon_check")})
         _replace_listeners(c, state["listeners"])
         _replace_flags(c, "scan", state["flags"])
+        if "health" in state:
+            _set_kv(c, "health", state["health"])
 
 
 def scan_info() -> dict:

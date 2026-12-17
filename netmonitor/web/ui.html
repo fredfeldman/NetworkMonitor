@@ -208,13 +208,14 @@ tr.open .caret{transform:rotate(90deg)}
       <div class="sub" id="sub">Loading…</div>
     </div>
     <div class="spacer"></div>
+    <button id="signOut" hidden style="margin-right:8px">Sign out</button>
     <button class="primary" id="scanBtn">Scan now</button>
   </div>
   <nav id="nav">
     <a href="#overview" data-tab="overview">Overview</a>
     <a href="#devices" data-tab="devices">Devices<span class="count" id="nDev" hidden></span></a>
-    <a href="#traffic" data-tab="traffic">Traffic<span class="count bad" id="nTraf" hidden></span></a>
-    <a href="#pc" data-tab="pc">This PC</a>
+    <a href="#traffic" data-tab="traffic" id="trafTab">Traffic<span class="count bad" id="nTraf" hidden></span></a>
+    <a href="#pc" data-tab="pc" id="pcTab">This PC</a>
     <a href="#alerts" data-tab="alerts">Alerts<span class="count bad" id="nAlert" hidden></span></a>
   </nav>
 </header>
@@ -242,7 +243,7 @@ tr.open .caret{transform:rotate(90deg)}
         <h2>Devices by type <small>click a type to see them</small></h2>
         <div class="hbars" id="typeBars"></div>
       </section>
-      <section class="panel">
+      <section class="panel" id="progSec">
         <h2>Programs using the internet right now <small>connections</small></h2>
         <div class="hbars" id="progBars"><div class="muted">Loading…</div></div>
       </section>
@@ -453,6 +454,7 @@ function toast(msg) {
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {
     method: "POST", headers: {"Content-Type": "application/json", "X-Netmon": "1"}, body: JSON.stringify(body)});
+  if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -493,6 +495,11 @@ function render(d) {
   if (newUnknown && document.hidden && "Notification" in window && Notification.permission === "granted")
     new Notification("New device on your network", {body: newUnknown + " device(s) need review"});
   wasScanning = d.scanning;
+  const h = host();
+  $("pcTab").textContent = h.label;
+  $("trafTab").hidden = $("progSec").hidden = !h.traffic_watcher;
+  $("signOut").hidden = !h.auth;
+  if (!h.traffic_watcher && tab === "traffic") location.hash = "overview";
   $("sub").textContent = (d.gateway ? "Router " + d.gateway + " · " : "") +
     (d.last_scan ? "Last scan " + ago(d.last_scan) + " (" + when(d.last_scan) + ")" : "No scan yet");
   $("scanBtn").disabled = d.scanning;
@@ -517,6 +524,12 @@ function renderTrafficParts() {
 }
 
 // ------------------------------------------------------------------ shared bits
+// What kind of machine the monitor runs on (Windows PC or Raspberry Pi).
+const host = () => ({platform: "windows", label: "This PC", traffic_watcher: true, auth: false, ...(data?.host || {})});
+$("signOut").addEventListener("click", async () => {
+  try { await api("/api/logout", {}); } catch (e) { /* signed out either way */ }
+  location.href = "/login";
+});
 const recentHigh = (hours) => data.alerts.filter(a => a.sev === "HIGH" && Date.now() - new Date(a.ts) < hours * 3600e3);
 const flagged = () => (traf?.programs || []).filter(p => p.flags.length && !p.ignored);
 
@@ -542,7 +555,11 @@ function attention() {
   for (const p of flagged()) items.push(["bad", `${p.name}: ${p.flags[0]}`, "traffic"]);
   const high = recentHigh(24);
   if (high.length) items.push(["bad", `${high.length} high-priority alert(s) in the last 24 hours`, "alerts"]);
-  if (!t.running) items.push(["bad", "The traffic watcher isn't running", "traffic"]);
+  if (host().traffic_watcher && !t.running) items.push(["bad", "The traffic watcher isn't running", "traffic"]);
+  const hl = data.host?.health || {};
+  if (hl.disk_used_pct >= 90) items.push(["bad", `The monitor's disk is ${Math.round(hl.disk_used_pct)}% full`, "pc"]);
+  if (hl.temp_c >= 80) items.push(["warn", `${host().label} is running hot (${Math.round(hl.temp_c)} °C)`, "pc"]);
+  if (hl.throttled & 0x10001) items.push(["warn", `${host().label} reports under-voltage: use a stronger power supply`, "pc"]);
   const r = data.router || {};
   if (r.ok && !r.enabled) items.push(["bad", "AiProtection is turned off on your router", "overview"]);
   else if (r.ok && r.features.some(f => !f.on))
@@ -561,7 +578,8 @@ function renderHero() {
   const level = items.some(i => i[0] === "bad") ? "bad" : items.length ? "warn" : "ok";
   const head = level === "ok" ? "All clear" : items.length === 1 ? "1 thing needs your attention" : `${items.length} things need your attention`;
   const online = data.devices.filter(x => x.online).length;
-  const sub = level === "ok" ? `${online} devices online, no high-priority alerts in the last 24 hours, and the traffic watcher is running.` : "";
+  const sub = level === "ok" ? `${online} devices online, no high-priority alerts in the last 24 hours` +
+    (host().traffic_watcher ? ", and the traffic watcher is running." : ".") : "";
   $("hero").className = "panel hero " + level;
   $("hero").innerHTML = `<span class="ic ${level}">${level === "ok" ? "✓" : "!"}</span>
     <div><div class="big">${esc(head)}</div>${sub ? `<div class="muted">${esc(sub)}</div>` : ""}
@@ -628,7 +646,8 @@ function renderOverview() {
     [dev.filter(x => x.online).length, "devices online", "devices", ""],
     [dev.length, "known devices", "devices", ""],
     [unknown, "need review", "devices", unknown ? "warn" : ""],
-    [traf ? traf.totals.internet : st.internet ?? "–", "internet connections now", "traffic", ""],
+    host().traffic_watcher ? [traf ? traf.totals.internet : st.internet ?? "–", "internet connections now", "traffic", ""]
+      : [(data.listeners || []).filter(l => l.active).length, "open ports on " + host().label.toLowerCase(), "pc", ""],
     [week.filter(a => a.sev === "HIGH").length, "high alerts this week", "alerts", week.some(a => a.sev === "HIGH") ? "bad" : ""],
     [week.length, "alerts this week", "alerts", ""],
   ];
@@ -647,11 +666,19 @@ function renderChecks() {
   const scanTask = task("netmon"), trTask = task("netmon-traffic");
   const scanAge = data.last_scan ? (Date.now() - new Date(data.last_scan)) / 1000 : Infinity;
   const listAge = ls.drop_updated ? (Date.now() - new Date(ls.drop_updated)) / 1000 : Infinity;
+  const pi = !host().traffic_watcher;
   const rows = [
     [scanAge < 45 * 60 ? "ok" : "warn", "Network scan", "New devices, ARP spoofing, DNS changes, new listening ports",
       data.last_scan ? "last " + ago(data.last_scan) : "never run"],
     [scanTask && !scanTask.missing ? "ok" : "warn", "Scheduled scan", "Runs the scan every 15 minutes",
       scanTask?.missing ? "task missing" : scanTask?.next ? "next " + ago(scanTask.next) : scanTask ? scanTask.state : "checking…"],
+    ...(pi ? [
+      (() => { const w = task("netmon-web");
+        return [w && !w.missing ? "ok" : "warn", "Dashboard service", "Keeps this dashboard running and restarts it after a reboot",
+          w?.missing ? "service missing" : w ? w.state : "checking…"]; })(),
+      ["off", "Network-wide traffic", "Every device's traffic: arrives with Suricata (plan phase 4)", "planned"],
+      ["off", "DNS lookups check", "Every device's lookups: arrives with Pi-hole (plan phase 3)", "planned"],
+    ] : [
     [t.running ? "ok" : "bad", "Traffic watcher", "Checks this PC's connections every 5 seconds",
       t.running ? "running" : t.heartbeat ? "stopped " + ago(t.heartbeat) : "not started"],
     [trTask && !trTask.missing ? "ok" : "warn", "Starts at logon", "Restarts the traffic watcher after a reboot",
@@ -662,13 +689,16 @@ function renderChecks() {
       ls.urlhaus_key ? "on" : "off"],
     [t.dns_status === "on" ? "ok" : "off", "DNS lookups check", t.dns_status === "on" ? "Checks which sites this PC looked up" : "Needs the watcher to run as Administrator",
       t.dns_status === "on" ? "on" : "off"],
+    ]),
     (() => { const r = data.router || {}, v = r.ok ? r : r.last_good;
       if (!r.configured) return ["off", "Router AiProtection", "Not connected: set it up in the AiProtection panel", "off"];
       if (!v) return [r.error ? "warn" : "off", "Router AiProtection", r.error || "Checking…", r.checking ? "checking" : "unknown"];
       const on = v.features.filter(f => f.on).length;
       return [v.enabled && on === v.features.length ? "ok" : v.enabled ? "warn" : "bad", "Router AiProtection",
         `Protects every device at the router (${on} of ${v.features.length} protections on)`, v.enabled ? "on" : "off"]; })(),
-    [sys.logon_check ? "ok" : "off", "Failed sign-in check", sys.logon_check ? "Watches for password guessing on this PC" : "Needs the scan to run as Administrator",
+    [sys.logon_check ? "ok" : "off", "Failed sign-in check",
+      sys.logon_check ? (pi ? "Watches for SSH password guessing on this Pi" : "Watches for password guessing on this PC")
+                      : (pi ? "Needs the netmon account to read the system journal (see README)" : "Needs the scan to run as Administrator"),
       sys.logon_check ? "on" : "off"],
   ];
   const icon = {ok: "✓", warn: "!", bad: "!", off: "–"};
@@ -1030,18 +1060,28 @@ $("tchips").addEventListener("click", e => {
 function renderPC() {
   const n = data.network || {}, sys = data.system || {}, ls = data.traffic?.lists || {};
   const gw = data.devices.find(x => x.router);
+  const hl = data.host?.health || {};
+  const healthRows = [
+    hl.model ? ["Model", hl.model] : null,
+    hl.temp_c != null ? ["Temperature", `${hl.temp_c} °C`] : null,
+    hl.throttle_notes?.length ? ["Power / throttling", hl.throttle_notes.join(", ")] : hl.throttled === 0 ? ["Power / throttling", "OK"] : null,
+    hl.mem_used_pct != null ? ["Memory used", `${Math.round(hl.mem_used_pct)}%`] : null,
+    hl.disk_used_pct != null ? ["Disk used", `${Math.round(hl.disk_used_pct)}% (${hl.disk_free_gb} GB free)`] : null,
+    hl.uptime_h != null ? ["Up for", inWords(hl.uptime_h * 3600)] : null,
+  ].filter(Boolean);
   $("netInfo").innerHTML = [
-    ["This PC", n.local_ip || "-"], ["Network", n.subnet || "-"],
+    [host().label, n.local_ip || "-"], ["Network", n.subnet || "-"],
     ["Router", (n.gateway_ip || "-") + (gw ? " · " + label(gw) : "")], ["Router MAC", n.gateway_mac || "-"],
     ["DNS servers", (n.dns || []).join(", ") || "-"],
     ["Devices", `${data.devices.filter(x => x.online).length} online of ${data.devices.length} known`],
+    ...healthRows,
   ].map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join("");
 
   const RES = {0: "OK", 267009: "running now", 267011: "hasn't run yet", 267014: "stopped by user", 2147750687: "already running"};
   const tasks = sys.tasks || [];
   $("tasks").innerHTML = !sys.tasks_at ? `<div class="muted">Checking…</div>` : `<table class="mini"><thead><tr><th>Task</th><th>Status</th><th>Last run</th><th>Next run</th></tr></thead><tbody>` +
     tasks.map(t => t.missing ? `<tr><td>${esc(t.name)}</td><td colspan="3"><span class="pill bad">not installed</span></td></tr>` :
-      `<tr><td><b>${esc(t.name)}</b><br><span class="muted">${t.name === "netmon" ? "network scan, every 15 min" : "traffic watcher, at logon"}${t.elevated ? ", as Administrator" : ""}</span></td>
+      `<tr><td><b>${esc(t.name)}</b><br><span class="muted">${esc(t.desc || (t.name === "netmon" ? "network scan, every 15 min" : "traffic watcher, at logon"))}${t.elevated ? ", as Administrator" : ""}</span></td>
        <td><span class="pill ${t.state === "Disabled" ? "bad" : t.result === 0 || t.result === 267009 || t.state === "Running" ? "good" : "warn"}">${esc(t.state)}</span><br>
          <span class="muted">${esc(RES[t.result] ?? "result " + t.result)}</span></td>
        <td>${esc(t.last ? ago(t.last) : "-")}</td><td>${esc(t.next ? ago(t.next) : t.name === "netmon-traffic" ? "at next logon" : "-")}</td></tr>`).join("") +
@@ -1049,9 +1089,11 @@ function renderPC() {
 
   $("dataInfo").innerHTML = [
     ["Device maker list", sys.vendors_updated ? "updated " + ago(sys.vendors_updated) : "not downloaded"],
+    ...(host().traffic_watcher ? [
     ["Botnet servers (Feodo)", `${fmt(ls.feodo_ips)} listed` + (ls.feodo_updated ? ", updated " + ago(ls.feodo_updated) : "")],
     ["Criminal networks (DROP)", `${fmt(ls.drop_ranges)} ranges` + (ls.drop_updated ? ", updated " + ago(ls.drop_updated) : "")],
     ["Malware domains (URLhaus)", ls.urlhaus_key ? `${fmt(ls.malware_domains)} domains` : "off: needs a free abuse.ch Auth-Key"],
+    ] : []),
     ["Alert history", `${fmt(data.alerts.length)} alerts in data/alerts.log`],
   ].map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join("");
 

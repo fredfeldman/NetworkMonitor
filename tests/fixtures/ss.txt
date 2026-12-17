@@ -1,0 +1,9 @@
+LISTEN 0      128          0.0.0.0:22         0.0.0.0:*     users:(("sshd",pid=612,fd=3))
+LISTEN 0      4096         0.0.0.0:8765       0.0.0.0:*     users:(("python3",pid=901,fd=5))
+LISTEN 0      128             [::]:22            [::]:*     users:(("sshd",pid=612,fd=4))
+LISTEN 0      4096               *:9090             *:*
+LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*     users:(("systemd-resolve",pid=400,fd=14))
+ESTAB  0      0       192.168.50.2:22    192.168.50.10:53122 users:(("sshd",pid=1500,fd=4),("sshd",pid=1490,fd=4))
+ESTAB  0      0       192.168.50.2:41234 185.220.101.66:443
+TIME-WAIT 0   0       192.168.50.2:41000 1.1.1.1:443
+ESTAB  0      0   [::ffff:192.168.50.2]:8765 [::ffff:192.168.50.10]:50000 users:(("python3",pid=901,fd=7))

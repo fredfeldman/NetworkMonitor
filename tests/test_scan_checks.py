@@ -121,7 +121,7 @@ class ChecksTest(DataDirTest):
         events = [{"user": "fred", "ip": "203.0.113.5"}] * 4 + [{"user": "admin", "ip": "-"}]
         sev, msg = scan.summarize_logons(events, since)
         self.assertEqual(sev, "HIGH")
-        self.assertIn("5 failed Windows logon(s)", msg)
+        self.assertIn(f"5 failed {scan.plat.LOGON_KIND}(s)", msg)  # Windows logon / SSH login
         self.assertIn("203.0.113.5 x4", msg)
         self.assertEqual(scan.summarize_logons(events[:2], since)[0], "INFO")
         self.assertIsNone(scan.summarize_logons([], since))

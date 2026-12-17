@@ -31,7 +31,10 @@ DEFAULTS: dict = {
     "dashboard": {
         "host": "127.0.0.1",
         "port": 8765,
-        "idle_shutdown": 150,        # seconds after the window closes
+        "idle_shutdown": 150,        # seconds after the window closes; 0 = run until stopped
+        "tls_cert": "",              # HTTPS certificate and key files (the Pi installer makes them)
+        "tls_key": "",
+        "allowed_hosts": [],         # extra names the dashboard answers to (e.g. a Tailscale name)
     },
     "router": {
         "check_minutes": 30,         # AiProtection check interval while the dashboard is open

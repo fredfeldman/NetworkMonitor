@@ -1,0 +1,34 @@
+#!/bin/sh
+# netmon command line on the Pi. Runs the tools as the netmon service account, so they
+# use the same data and settings as the services.
+#
+#   netmon devices | listeners | trust MAC [--name N] | forget MAC | identify MAC|all
+#   netmon scan | baseline | update-vendors | import-devices FILE.db
+#   netmon password          set the dashboard password
+#   netmon router status|check|forget
+#   netmon status            are the services running?
+#   netmon log [-f]          service logs
+export NETMON_DATA_DIR=/var/lib/netmon
+export NETMON_CONFIG=/etc/netmon/netmon.toml
+export PYTHONDONTWRITEBYTECODE=1
+APP=/opt/netmon
+
+case "${1:-}" in
+  ""|-h|--help|help) sed -n '2,11p' "$0"; exit 0 ;;
+  status)   exec systemctl --no-pager status netmon-scan.timer netmon-scan.service netmon-web.service ;;
+  log)      shift; exec journalctl -u netmon-scan.service -u netmon-web.service --no-pager "$@" ;;
+  password) shift; set -- "$APP/app.py" set-password ;;
+  router)   shift; set -- "$APP/router.py" "$@" ;;
+  scan)     shift; set -- "$APP/netmon.py" --no-toast scan "$@" ;;
+  *)        set -- "$APP/netmon.py" "$@" ;;
+esac
+
+if [ "$(id -un)" = netmon ]; then
+  exec python3 "$@"
+elif [ "$(id -u)" = 0 ]; then
+  exec runuser -u netmon -- env NETMON_DATA_DIR="$NETMON_DATA_DIR" NETMON_CONFIG="$NETMON_CONFIG" \
+    PYTHONDONTWRITEBYTECODE=1 python3 "$@"
+else
+  exec sudo -u netmon NETMON_DATA_DIR="$NETMON_DATA_DIR" NETMON_CONFIG="$NETMON_CONFIG" \
+    PYTHONDONTWRITEBYTECODE=1 python3 "$@"
+fi

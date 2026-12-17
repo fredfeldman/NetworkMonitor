@@ -3,15 +3,25 @@ Network Devices - a local dashboard for netmon: devices, live traffic, this PC a
 
     python app.py            (or double-click the "Network Devices" shortcut)
 
-Starts a small web server on http://127.0.0.1:8765 (this PC only), opens it in an
-app window, and shuts itself down a couple of minutes after the window is closed.
+On Windows it starts a small web server on http://127.0.0.1:8765 (this PC only), opens
+it in an app window, and shuts itself down a couple of minutes after the window is closed.
+
+On the Pi it runs all the time as a service, reachable from your network, over HTTPS
+with a password:
+
+    python app.py --no-window       serve without opening a window
+    python app.py set-password      set the dashboard password (required off this machine)
 """
 from __future__ import annotations
 
+import getpass
 import ipaddress
 import json
+import socket
+import ssl
 import sys
 import threading
+import urllib.parse
 import time
 from argparse import Namespace
 from datetime import datetime
@@ -23,11 +33,12 @@ from ..core import config, store
 from ..core.util import is_loopback, is_public, normalize_mac, now_iso, random_mac
 from ..platform import current as plat
 from ..threats import Threats
+from . import auth
 
 ICON_FILE = config.ROOT / "netmon.ico"
 UI_FILE = Path(__file__).resolve().parent / "ui.html"
 STATUS_VALUES = {"trusted", "unknown", "blocked"}
-TASK_NAMES = ["netmon", "netmon-traffic"]
+LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 
 scan_lock = threading.Lock()
 scan_info = {"running": False, "error": None}
@@ -36,6 +47,7 @@ last_request = time.monotonic()
 task_info: dict = {"tasks": [], "at": None}
 router_info = {"checking": False}
 router_lock = threading.Lock()
+settings: dict = {"auth": False, "tls": False, "hosts": set(LOOPBACK_NAMES), "port": 0}
 
 
 # --------------------------------------------------------------------------- data
@@ -86,13 +98,15 @@ def snapshot() -> dict:
         "router": {**router.load_status(), "configured": router.configured(),
                    "checking": router_info["checking"]},
         "scan_error": scan_info["error"],
+        "host": {"platform": plat.NAME, "label": plat.HOST_LABEL, "traffic_watcher": plat.TRAFFIC_WATCHER,
+                 "auth": settings["auth"], "health": store.get_kv("health")},
     }
 
 
 def refresh_tasks_forever() -> None:
     """Scheduled-task health, refreshed every minute (too slow to look up per request)."""
     while True:
-        data = plat.scheduled_tasks(TASK_NAMES)
+        data = plat.scheduled_tasks()
         if data is not None:
             task_info.update(tasks=data, at=now_iso())
         time.sleep(60)
@@ -118,6 +132,9 @@ def _proc(pid: int) -> tuple[str, str]:
 
 def live_traffic() -> dict:
     """This PC's connections right now, grouped by program."""
+    if not plat.TRAFFIC_WATCHER:
+        return {"at": now_iso(), "programs": [], "unavailable": True,
+                "totals": {"connections": 0, "internet": 0, "lan": 0, "incoming": 0, "programs": 0}}
     if time.time() - _threats.loaded_at > 3600:
         _threats.load()
     conns = plat.connections()
@@ -307,18 +324,39 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _host_ok(self) -> bool:
-        # Blocks DNS-rebinding: only answer requests addressed to this machine.
-        host, port = self.server.server_address[:2]
-        return self.headers.get("Host", "") in (f"{host}:{port}", f"localhost:{port}")
+        # Blocks DNS-rebinding: only answer requests addressed to this machine by a name
+        # or address it really has.
+        return host_allowed(self.headers.get("Host", ""), self.server.server_address[1])
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _token(self) -> str | None:
+        return auth.token_from_cookie(self.headers.get("Cookie"))
+
+    def _signed_in(self) -> bool:
+        return not settings["auth"] or auth.valid_session(self._token())
+
+    def _redirect(self, where: str, cookie: str | None = None) -> None:
+        self.send_response(303)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+
+    def _send(self, code: int, body: bytes, ctype: str, cookie: str | None = None) -> None:
         self.send_response(code)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                         "form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if settings["tls"]:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.end_headers()
         self.wfile.write(body)
 
@@ -330,24 +368,55 @@ class Handler(BaseHTTPRequestHandler):
         last_request = time.monotonic()
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
+        if self.path == "/favicon.ico" and ICON_FILE.exists():
+            return self._send(200, ICON_FILE.read_bytes(), "image/x-icon")
+        if self.path == "/login":
+            if self._signed_in():
+                return self._redirect("/")
+            return self._send(200, auth.login_page(host_label=host_label()), "text/html; charset=utf-8")
+        if not self._signed_in():
+            if self.path.startswith("/api/"):
+                return self._json(401, {"error": "Sign in again."})
+            return self._redirect("/login")
         if self.path in ("/", "/index.html"):
             return self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
         if self.path == "/api/state":
             return self._json(200, snapshot())
         if self.path == "/api/traffic":
             return self._json(200, live_traffic())
-        if self.path == "/favicon.ico" and ICON_FILE.exists():
-            return self._send(200, ICON_FILE.read_bytes(), "image/x-icon")
         self._send(404, b"not found", "text/plain")
+
+    def _login(self):
+        addr = self.client_address[0]
+        if auth.locked_out(addr):
+            return self._send(429, auth.login_page("Too many wrong passwords. Try again in 15 minutes.",
+                                                   host_label()), "text/html; charset=utf-8")
+        length = min(int(self.headers.get("Content-Length", 0) or 0), 4096)
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+        if auth.check_password(form.get("password", [""])[0]):
+            auth.clear_failures(addr)
+            return self._redirect("/", auth.session_cookie(auth.new_session(), settings["tls"]))
+        auth.note_failure(addr)
+        store.add_alert("INFO", "Network", f"Wrong dashboard password from {addr}.")
+        self._send(401, auth.login_page("Wrong password.", host_label()), "text/html; charset=utf-8")
 
     def do_POST(self):
         global last_request
         last_request = time.monotonic()
+        if not self._host_ok():
+            return self._send(403, b"forbidden", "text/plain")
+        if self.path == "/login" and settings["auth"]:
+            return self._login()
         # The custom header + JSON type force a CORS preflight, which we never
         # answer, so other websites can't drive this API from your browser.
-        if (not self._host_ok() or self.headers.get("X-Netmon") != "1"
+        if (self.headers.get("X-Netmon") != "1"
                 or not self.headers.get("Content-Type", "").startswith("application/json")):
             return self._send(403, b"forbidden", "text/plain")
+        if not self._signed_in():
+            return self._json(401, {"error": "Sign in again."})
+        if self.path == "/api/logout":
+            auth.end_session(self._token())
+            return self._send(200, b"{}", "application/json", auth.clear_cookie(settings["tls"]))
         try:
             length = min(int(self.headers.get("Content-Length", 0)), 10_000)
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -382,8 +451,38 @@ class Handler(BaseHTTPRequestHandler):
 
 # --------------------------------------------------------------------------- launch
 
-def idle_watchdog(server: ThreadingHTTPServer) -> None:
-    idle = config.get("dashboard", "idle_shutdown")
+def host_label() -> str:
+    return f"{plat.HOST_LABEL}: {socket.gethostname()}"
+
+
+def allowed_hosts(bind: str) -> set[str]:
+    """Names and addresses this dashboard answers to (anything else is refused)."""
+    hosts = set(LOOPBACK_NAMES)
+    if bind not in LOOPBACK_NAMES:
+        name = socket.gethostname().lower()
+        hosts |= {name, f"{name}.local", f"{name}.lan", f"{name}.home"}
+        hosts |= {a.split("%")[0].lower() for a in plat.local_addresses()}
+        if bind not in ("0.0.0.0", "::", ""):
+            hosts.add(bind)
+    hosts |= {h.lower() for h in config.get("dashboard", "allowed_hosts")}
+    return hosts
+
+
+def host_allowed(header: str, port: int) -> bool:
+    header = header.strip().lower()
+    if header.startswith("["):                     # [::1]:8765
+        host, _, rest = header[1:].partition("]")
+        hport = rest[1:] if rest.startswith(":") else ""
+    elif header.count(":") == 1:
+        host, hport = header.split(":")
+    else:
+        host, hport = header, ""
+    if hport and hport != str(port):
+        return False
+    return host in settings["hosts"]
+
+
+def idle_watchdog(server: ThreadingHTTPServer, idle: int) -> None:
     while True:
         time.sleep(15)
         if time.monotonic() - last_request > idle and not scan_info["running"] and not identifying:
@@ -392,28 +491,82 @@ def idle_watchdog(server: ThreadingHTTPServer) -> None:
 
 
 class Server(ThreadingHTTPServer):
-    # On Windows SO_REUSEADDR lets a second copy bind the same port, so turn it off:
-    # then a second launch fails to bind and just opens a window on the first one.
-    allow_reuse_address = False
+    # On Windows SO_REUSEADDR lets a second copy bind the same port, so turn it off there:
+    # then a second launch fails to bind and just opens a window on the first one. On Linux
+    # it only lets a restarted service rebind straight away.
+    allow_reuse_address = plat.NAME != "windows"
     daemon_threads = True
+    ssl_ctx: ssl.SSLContext | None = None
+
+    def finish_request(self, request, client_address):
+        # TLS handshake here, in the connection's own thread, so one slow or broken
+        # client can't hold up everyone else.
+        if self.ssl_ctx is not None:
+            request.settimeout(20)
+            try:
+                tls = self.ssl_ctx.wrap_socket(request, server_side=True)
+            except (ssl.SSLError, OSError):
+                return
+            try:
+                super().finish_request(tls, client_address)
+            finally:
+                tls.close()
+            return
+        super().finish_request(request, client_address)
+
+
+def configure(bind: str, port: int, tls: bool) -> None:
+    """Decide whether sign-in is needed: always when reachable from other machines, and
+    whenever a password has been set."""
+    settings.update(auth=bind not in LOOPBACK_NAMES or auth.password_set(), tls=tls,
+                    hosts=allowed_hosts(bind), port=port)
+
+
+def cmd_set_password() -> None:
+    pw = getpass.getpass("New dashboard password: ")
+    if pw != getpass.getpass("Again: "):
+        sys.exit("The passwords don't match; nothing changed.")
+    try:
+        auth.set_password(pw)
+    except ValueError as e:
+        sys.exit(str(e))
+    print("Password set. Anyone signed in to the dashboard has been signed out.")
 
 
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["set-password"]:
+        return cmd_set_password()
     no_window = "--no-window" in argv
     host, port = config.get("dashboard", "host"), config.get("dashboard", "port")
-    url = f"http://{host}:{port}/"
+    cert, key = config.get("dashboard", "tls_cert"), config.get("dashboard", "tls_key")
+    configure(host, port, bool(cert))
+    if host not in LOOPBACK_NAMES and not auth.password_set():
+        sys.exit("The dashboard is set to be reachable from other machines, so it needs a password first:\n"
+                 "    python app.py set-password")
+    scheme = "https" if cert else "http"
+    url = f"{scheme}://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"
     try:
         server = Server((host, port), Handler)
-    except OSError:  # already running: just show it
+    except OSError as e:  # already running: just show it
         if not no_window:
             plat.open_app_window(url)
+        elif sys.stdout:
+            print(f"Couldn't listen on {host}:{port}: {e}")
         return
-    threading.Thread(target=idle_watchdog, args=(server,), daemon=True).start()
+    if cert:
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(cert, key or None)
+        server.ssl_ctx = ctx
+    idle = config.get("dashboard", "idle_shutdown")
+    if idle:
+        threading.Thread(target=idle_watchdog, args=(server, idle), daemon=True).start()
     threading.Thread(target=refresh_tasks_forever, daemon=True).start()
     threading.Thread(target=router_poller, daemon=True).start()
     if not no_window:
         plat.open_app_window(url)
     if sys.stdout:
-        print(f"Network Devices running at {url} (stops a few minutes after the window closes)")
+        print(f"Network Devices running at {url}"
+              + (" (stops a few minutes after the window closes)" if idle else ""), flush=True)
     server.serve_forever()

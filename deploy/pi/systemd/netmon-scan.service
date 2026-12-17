@@ -1,0 +1,41 @@
+[Unit]
+Description=netmon network scan
+Documentation=file:///opt/netmon/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=netmon
+Group=netmon
+# systemd-journal: read sshd's failed logins. video: vcgencmd (power / throttling).
+SupplementaryGroups=systemd-journal video
+Environment=NETMON_DATA_DIR=/var/lib/netmon NETMON_CONFIG=/etc/netmon/netmon.toml PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/netmon/netmon.py --no-toast scan
+TimeoutStartSec=10min
+Nice=5
+
+# Hardening: netmon only writes its data folder and needs no privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/netmon
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# No special powers: ping uses unprivileged ICMP sockets (net.ipv4.ping_group_range).
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027

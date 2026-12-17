@@ -18,7 +18,13 @@ from pathlib import Path
 from ..core.util import plain_ip
 
 NAME = "windows"
+SELF_NAME = "this PC"              # used in alert messages
+HOST_LABEL = "This PC"             # dashboard tab
+LOGON_KIND = "Windows logon"
+TRAFFIC_WATCHER = True             # per-program traffic watcher (traffic.py)
+UNKNOWN_PROGRAM = ""               # PowerShell always names the owning process
 CREATE_NO_WINDOW = 0x08000000
+TASK_NAMES = ["netmon", "netmon-traffic"]
 
 TCP_STATES = {1: "CLOSED", 2: "LISTEN", 3: "SYN_SENT", 4: "SYN_RCVD", 5: "ESTABLISHED", 6: "FIN_WAIT1",
               7: "FIN_WAIT2", 8: "CLOSE_WAIT", 9: "CLOSING", 10: "LAST_ACK", 11: "TIME_WAIT", 12: "DELETE_TCB"}
@@ -105,9 +111,9 @@ def open_app_window(url: str) -> None:
     webbrowser.open(url)
 
 
-def scheduled_tasks(names: list[str]) -> list[dict] | None:
+def scheduled_tasks() -> list[dict] | None:
     """Health of netmon's Task Scheduler tasks."""
-    quoted = ", ".join("'" + n.replace("'", "''") + "'" for n in names)
+    quoted = ", ".join("'" + n.replace("'", "''") + "'" for n in TASK_NAMES)
     return powershell(rf"""
 $r = foreach ($n in {quoted}) {{
   $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
@@ -122,7 +128,26 @@ $r = foreach ($n in {quoted}) {{
 ConvertTo-Json -Compress -InputObject @($r)""", timeout=60)
 
 
+def health(data_dir: Path) -> dict:
+    """Disk space for the data folder (temperature and power are Pi-only)."""
+    h: dict = {"model": None, "temp_c": None, "throttled": None, "throttle_notes": []}
+    try:
+        du = shutil.disk_usage(data_dir)
+        h["disk_used_pct"] = round(100 * du.used / du.total, 1)
+        h["disk_free_gb"] = round(du.free / 1e9, 1)
+    except OSError:
+        pass
+    return h
+
+
 # --------------------------------------------------------------------------- network configuration
+
+def local_addresses() -> list[str]:
+    try:
+        return sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None)})
+    except OSError:
+        return []
+
 
 def get_network() -> dict | None:
     """The active connection with a default gateway: alias, ip, prefix, gateway, mac, dns."""

@@ -1,0 +1,4 @@
+[{"ifindex":2,"ifname":"eth0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"link_type":"ether",
+  "address":"D8:3A:DD:00:00:02","broadcast":"ff:ff:ff:ff:ff:ff",
+  "addr_info":[{"family":"inet6","local":"fe80::da3a:ddff:fe00:2","prefixlen":64,"scope":"link"},
+               {"family":"inet","local":"192.168.50.2","prefixlen":24,"broadcast":"192.168.50.255","scope":"global"}]}]

@@ -20,7 +20,6 @@ import re
 import socket
 import ssl
 import struct
-import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -29,10 +28,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
-MANUF_FILE = DATA_DIR / "manuf"
+from .core import config
+from .core.util import random_mac as is_random_mac
+from .platform import current as plat
+
 MANUF_URL = "https://www.wireshark.org/download/automated/data/manuf"
-CREATE_NO_WINDOW = 0x08000000
+
+
+def manuf_file() -> Path:
+    return config.data_dir() / "manuf"
 
 CATEGORIES = ["Computer", "Phone", "Tablet", "TV / streaming", "Speaker", "Smart home", "Camera",
               "Printer", "Game console", "Network gear", "Server / NAS", "Other"]
@@ -197,18 +201,6 @@ PORT_RULES = {
 
 # ----------------------------------------------------------------------------- helpers
 
-def _run(cmd, timeout=10) -> str:
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, creationflags=CREATE_NO_WINDOW).stdout
-    except (subprocess.TimeoutExpired, OSError):
-        return ""
-
-
-def is_random_mac(mac: str) -> bool:
-    return len(mac) > 1 and mac[1].lower() in "26ae"
-
-
 _vendors: dict[int, dict[str, str]] | None = None
 
 
@@ -216,8 +208,8 @@ def load_vendors() -> dict[int, dict[str, str]]:
     global _vendors
     if _vendors is None:
         db: dict[int, dict[str, str]] = {24: {}, 28: {}, 36: {}}
-        if MANUF_FILE.exists():
-            with open(MANUF_FILE, encoding="utf-8", errors="replace") as f:
+        if manuf_file().exists():
+            with open(manuf_file(), encoding="utf-8", errors="replace") as f:
                 for line in f:
                     if not line.strip() or line.startswith("#"):
                         continue
@@ -257,12 +249,13 @@ def short_vendor(name: str) -> str:
 
 def update_vendors(force: bool = False) -> str:
     """Refresh data/manuf (the publisher asks for at most one download a week)."""
-    if MANUF_FILE.exists() and not force:
-        age_days = (time.time() - MANUF_FILE.stat().st_mtime) / 86400
+    manuf = manuf_file()
+    if manuf.exists() and not force:
+        age_days = (time.time() - manuf.stat().st_mtime) / 86400
         if age_days < 7:
             return f"Vendor list is {age_days:.1f} days old; it is refreshed at most weekly."
-    DATA_DIR.mkdir(exist_ok=True)
-    tmp = MANUF_FILE.with_suffix(".download")
+    manuf.parent.mkdir(parents=True, exist_ok=True)
+    tmp = manuf.with_suffix(".download")
     req = urllib.request.Request(MANUF_URL, headers={"User-Agent": "netmon"})
     with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
         f.write(r.read(50_000_000))
@@ -270,7 +263,7 @@ def update_vendors(force: bool = False) -> str:
     if text.count("\t") < 10_000:
         tmp.unlink()
         raise ValueError("Downloaded vendor list looks wrong; kept the old one.")
-    tmp.replace(MANUF_FILE)
+    tmp.replace(manuf)
     global _vendors
     _vendors = None
     return f"Vendor list updated ({len(load_vendors()[24]):,} manufacturers)."
@@ -279,7 +272,7 @@ def update_vendors(force: bool = False) -> str:
 # ----------------------------------------------------------------------------- probes
 
 def ping_ttl(ip: str) -> int | None:
-    m = re.search(r"TTL=(\d+)", _run(["ping", "-n", "1", "-w", "800", ip], 5), re.I)
+    m = re.search(r"TTL=(\d+)", plat.run(plat.ping_cmd(ip, 800), 5), re.I)
     return int(m.group(1)) if m else None
 
 

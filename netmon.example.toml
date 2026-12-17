@@ -1,0 +1,28 @@
+# netmon settings. Copy this file to netmon.toml and change what you need;
+# anything you leave out keeps the default shown here. (Needs Python 3.11+.)
+
+[scan]
+max_sweep_hosts = 1024      # don't ping-sweep anything bigger; fall back to our /24
+watch_interval = 300        # seconds between scans for `netmon.py watch`
+
+[traffic]
+interval = 5                # seconds between connection-table reads
+save_every = 30             # seconds between saves (also the dashboard's heartbeat)
+dns_every = 60
+list_refresh_hours = 24     # threat lists: at most daily
+learning_minutes = 10       # first run: learn which unsigned programs are normal
+alert_repeat_hours = 24     # an identical alert repeats at most daily
+fanout_limit = 30           # distinct internet hosts on one non-web port within a minute
+lan_sweep_limit = 40        # distinct LAN hosts within a minute
+inscan_ports = 6            # distinct local services one host touches within a minute
+
+[dashboard]
+host = "127.0.0.1"
+port = 8765
+idle_shutdown = 150         # seconds after the window closes
+
+[router]
+check_minutes = 30          # AiProtection check interval while the dashboard is open
+
+[notify]
+desktop = true              # Windows notifications

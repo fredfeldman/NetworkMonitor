@@ -1,6 +1,6 @@
 # netmon: home network intrusion monitor
 
-A Python tool for Windows. It watches your home network and this PC for signs of intrusion, and works out what each device on the network is. It needs no installs beyond Python 3.9+ and uses only built-in Windows tools (ping, arp and the PowerShell networking cmdlets).
+A Python tool for Windows. It watches your home network and this PC for signs of intrusion, and works out what each device on the network is. It needs no installs beyond Python 3.9+ (3.11+ to use a `netmon.toml` settings file) and uses only built-in Windows tools (ping, arp and the PowerShell networking cmdlets). A Raspberry Pi version that watches every device's traffic is planned in [PLAN.md](PLAN.md).
 
 ## What it checks
 
@@ -16,7 +16,7 @@ A Python tool for Windows. It watches your home network and this PC for signs of
 | Inbound from internet | HIGH | A public IP is connected to RDP/SSH/SMB/VNC on this PC |
 | Failed logons | HIGH if 5+ | Windows event 4625 bursts (password guessing). **Requires an Administrator prompt.** |
 
-Alerts are printed, appended to `data/alerts.log` and shown as a Windows notification. Each alert fires once. It fires again only if the condition clears and then comes back.
+Alerts are printed, stored in `data/netmon.db` (shown in the dashboard), copied to `data/alerts.log` and shown as a Windows notification. Each alert fires once. It fires again only if the condition clears and then comes back.
 
 ## Watching for suspicious traffic
 
@@ -158,7 +158,7 @@ The **Scan now** button runs a scan, which takes about 30 seconds.
 
 The app's icon is `netmon.ico`. The desktop shortcut and the app window both use it. To redraw it after changing the design, run `python make_icon.py`.
 
-The dashboard page is `ui.html`; `app.py` serves it and its data. The app runs only on this PC: it listens on `127.0.0.1:8765` and can't be reached from other machines. It stops by itself a couple of minutes after you close the window. The background scans keep running whether the app is open or not.
+The dashboard page is `netmonitor/web/ui.html`; `app.py` serves it and its data. The app runs only on this PC: it listens on `127.0.0.1:8765` and can't be reached from other machines. It stops by itself a couple of minutes after you close the window. The background scans keep running whether the app is open or not.
 
 ## Usage
 
@@ -201,7 +201,7 @@ Add `--no-toast` before the command to turn off desktop notifications.
 
 ## Run it automatically
 
-A Task Scheduler task named **netmon** runs `pythonw netmon.py scan` every 15 minutes as your user, with no console window. Notifications appear while you're logged in. Every alert is also written to `data/alerts.log`.
+A Task Scheduler task named **netmon** runs `pythonw netmon.py scan` every 15 minutes as your user, with no console window. Notifications appear while you're logged in. Every alert is also stored in `data/netmon.db` and copied to `data/alerts.log`.
 
 A second task, **netmon-traffic**, starts the traffic watcher at logon and restarts it if it stops.
 
@@ -222,6 +222,33 @@ To remove the task:
 ```powershell
 Unregister-ScheduledTask -TaskName netmon -Confirm:$false
 ```
+
+## Where things are
+
+`netmon.py`, `traffic.py`, `app.py` and `router.py` are small entry points kept for the scheduled tasks and the desktop shortcut. The code is in the `netmonitor` package:
+
+| Path | What it holds |
+|---|---|
+| `netmonitor/core/` | settings, the SQLite database, alerts, shared helpers |
+| `netmonitor/platform/` | everything specific to the operating system: `windows.py` (PowerShell, Win32 APIs, DPAPI, notifications) and `linux.py` (started for the Raspberry Pi) |
+| `netmonitor/scan.py` | the network scan and its checks |
+| `netmonitor/traffic.py` | the traffic watcher |
+| `netmonitor/threats.py` | threat lists |
+| `netmonitor/identify.py` | device identification |
+| `netmonitor/router.py` | ASUS AiProtection status |
+| `netmonitor/web/` | the dashboard server and page |
+
+**Data.** Everything netmon knows is in `data/netmon.db`, an SQLite database: devices, alerts, listening programs, the traffic watcher's programs and ignore list, and router status. The scan, the traffic watcher, the dashboard and the commands can all use it at the same time without overwriting each other's changes. The first time the new version runs, it imports the old `state.json`, `traffic.json`, `router.json` and `alerts.log`, then renames the JSON files to `*.pre-sqlite`. Nothing is deleted. `data/alerts.log` is still written, as a plain-text copy.
+
+**Settings.** Copy `netmon.example.toml` to `netmon.toml` to change thresholds, the dashboard port or notifications. Leave out anything you want to keep at its default.
+
+**Tests.** Run the tests with:
+
+```powershell
+python -m unittest discover -s tests -t .
+```
+
+They use recorded tool output and a throwaway data folder, so they don't touch your network or your real data.
 
 ## Tips
 

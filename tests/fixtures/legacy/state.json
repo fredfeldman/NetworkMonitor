@@ -1,0 +1,23 @@
+{
+  "created": "2026-12-01T08:00:00",
+  "devices": {
+    "60:cf:84:00:00:01": {"name": "Main Router", "hostname": "router", "ips": ["192.168.50.1"], "trusted": true,
+      "first_seen": "2026-12-01T08:00:00", "last_seen": "2026-12-17T11:39:50", "last_ip": "192.168.50.1",
+      "ident": {"category": "Network gear", "description": "ASUS router", "confidence": "high"}},
+    "52:72:ce:00:01:16": {"name": "", "hostname": "", "ips": ["192.168.50.116"], "trusted": false,
+      "first_seen": "2026-12-17T06:11:06", "last_seen": "2026-12-17T11:39:50", "last_ip": "192.168.50.116"},
+    "de:ad:be:ef:00:01": {"name": "Stranger", "hostname": "", "ips": ["192.168.50.200"], "trusted": false,
+      "blocked": true, "category": "Phone", "notes": "not ours", "edited": "2026-12-10T10:00:00",
+      "first_seen": "2026-12-09T08:00:00", "last_seen": "2026-12-10T08:00:00", "last_ip": "192.168.50.200"}
+  },
+  "flags": {"noadmin_noted": "2026-12-01T08:00:00", "blocked:de:ad:be:ef:00:01": "2026-12-09T08:00:00"},
+  "forgotten": {"aa:aa:aa:aa:aa:aa": "2026-12-05T09:00:00"},
+  "last_logon_check": null,
+  "last_scan": "2026-12-17T11:40:30",
+  "listeners": {"tcp/445/System": {"port": 445, "proc": "System", "trusted": true,
+    "first_seen": "2026-12-01T08:00:00", "last_seen": "2026-12-17T11:40:20"}},
+  "network": {"dns": ["192.168.50.1"], "gateway_ip": "192.168.50.1", "gateway_mac": "60:cf:84:00:00:01",
+    "local_ip": "192.168.50.10", "subnet": "192.168.50.0/24"},
+  "scan_started": "2026-12-17T11:39:50",
+  "version": 1
+}

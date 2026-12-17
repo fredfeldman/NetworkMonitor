@@ -73,20 +73,21 @@ LAN ─────────eth0─► Pi-hole (DNS for all devices) ──FT
                   └─────────────────────────────────────────────────────────┘
 ```
 
-Proposed code layout. It is a refactor of the current flat files:
+Code layout. Phase 1 built everything not marked *later*; those parts arrive with the phases that need them:
 
 ```
-netmon/
-  core/        config (TOML), db (SQLite, migrations), alerts (dedupe, severity, suppression), devices
-  platform/    windows.py (today's PowerShell/iphlpapi code), linux.py (ip, ss, /proc)
-  collectors/  lan_scan, suricata_eve (tails eve.json), pihole (FTL db), router_syslog, pc_local (Windows only)
-  detectors/   new_device, arp_spoof, dns_change, threat_intel, beaconing, fanout, scans,
-               volume_anomaly, new_country_asn, device_profile, suricata_alerts
-  identify/    today's identify.py
-  notify/      ntfy, telegram, email, windows_toast
-  web/         app.py, ui.html
-deploy/pi/     install.sh, systemd units, suricata overrides, pihole setup notes
-tests/         unit tests plus recorded fixtures (eve.json samples, pcaps, arp/ip output)
+netmon.py, traffic.py, app.py, router.py   entry points (scheduled tasks and shortcuts use these)
+netmonitor/
+  core/        config (netmon.toml), db (SQLite schema, import of the old JSON), store (all SQL), alerts, util
+  platform/    windows.py (PowerShell, iphlpapi, DPAPI, toasts, Task Scheduler), linux.py (iproute2; rest in Phase 2)
+  scan.py      network scan and its checks          traffic.py   per-program traffic watcher (Windows)
+  identify.py  device identification                threats.py   threat lists
+  router.py    ASUS AiProtection                    web/         app.py + ui.html
+  collectors/  later: suricata_eve, pihole, router_syslog
+  detectors/   later: flow-based behaviour checks (Phase 5)
+  notify/      later: ntfy, telegram, email (Phase 6)
+deploy/pi/     later: install.sh, systemd units, suricata overrides
+tests/         unittest suite with recorded fixtures (no installs needed)
 ```
 
 Native services under **systemd**, no Docker: Suricata from apt, Pi-hole from its installer, and netmon in a Python venv. That keeps capture performance high and makes debugging simpler on a Pi.
@@ -102,13 +103,14 @@ Each phase ends with something working that you can use.
 - Wire the managed switch between modem and router, then mirror the uplink port to the eth1 port.
 - **Done when:** `sudo tcpdump -i eth1 -c 50` on the Pi shows internet traffic from other devices, e.g. a phone loading a web page.
 
-### Phase 1: Portability refactor, on Windows (2–3 days)
+### Phase 1: Portability refactor, on Windows: DONE (2026-12-17)
 
-- Split the flat files into the layout above. Move Windows calls (PowerShell, iphlpapi, Authenticode, toasts, event log) into `platform/windows.py`.
-- Replace `state.json`, `traffic.json` and `alerts.log` with SQLite (WAL mode): `devices`, `alerts`, `flows`, `dns_queries`, `settings`. Include a one-time importer from the existing JSON files, so your trusted devices and names carry over.
-- Add a config file (`netmon.toml`) for subnets, interfaces, thresholds, notification targets and retention.
-- Add a pytest suite using recorded command output, so behaviour can be checked before touching the Pi.
-- **Done when:** the Windows app behaves exactly as today (scan, traffic watcher, dashboard) on the new structure, and the tests pass.
+- Split the flat files into the `netmonitor` package above. Windows calls (PowerShell, iphlpapi, Authenticode, toasts, event log, DPAPI, Task Scheduler) now live only in `platform/windows.py`.
+- Replaced `state.json`, `traffic.json` and `router.json` with SQLite (`data/netmon.db`, WAL mode). Tables: `devices`, `forgotten`, `listeners`, `flags`, `alerts`, `programs`, `ignored`, `kv`, `meta`. Each writer touches only its own rows and columns, so a scan no longer races with edits from the dashboard. A one-time importer carries over every device, name, trust setting, alert and ignore entry, then renames the old files to `*.pre-sqlite`. `alerts.log` stays as a plain-text copy. `flows` and `dns_queries` tables arrive with phases 3 and 4.
+- Added `netmon.example.toml`. Settings are optional; defaults match the old built-in values.
+- Added an 85-test `unittest` suite (standard library, so still no installs) using recorded command output: checks, storage concurrency, the JSON import, traffic detectors, identification, platform parsers and the dashboard API.
+- `platform/linux.py` already parses `ip route`, `ip addr`, `ip neigh` and `resolv.conf`; everything else there raises a clear "Phase 2" error.
+- **Verified** on a copy of the real data: import counts match, a real scan found 45 devices, the watcher read the live connection table, and every dashboard tab works with the same JSON as before.
 
 ### Phase 2: netmon running on the Pi (2 days)
 
@@ -205,7 +207,7 @@ Port and extend the `traffic.py` logic so it works per device instead of per pro
 
 ## Testing approach
 
-- **Unit tests** for every collector and detector, using recorded fixtures (`ip neigh` output, eve.json lines, Pi-hole rows).
+- **Unit tests** (`python -m unittest discover -s tests -t .`) for every collector and detector, using recorded fixtures (`ip neigh` output, eve.json lines, Pi-hole rows).
 - **Replay tests**: `tcpreplay` of public malware-traffic pcaps (e.g. malware-traffic-analysis.net samples) onto eth1 on the Pi, to check end-to-end alerts.
 - **Live checks** in each phase's "Done when" list: testmynids.org, nmap, the beacon script and a large upload.
 - **False-positive review**: one week of normal family use after phase 5. Tune thresholds and the rule disable list until there are no more than about 2 MEDIUM alerts a day.

@@ -1,0 +1,5 @@
+2026-12-17T05:54:05 [MEDIUM] New device on network: 192.168.50.254  5c:fc:e1:00:00:01  [no hostname].
+2026-12-17T09:12:17 [HIGH] Traffic: expressvpn-service contacted 50 different internet hosts on port 81 in the last minute.
+2026-12-17T09:20:00 [INFO] Traffic watcher error (continuing): OSError()
+this line is not an alert
+2026-12-17T09:22:02 [MEDIUM] Traffic: Unsigned program started talking to the internet: Sonarr.exe

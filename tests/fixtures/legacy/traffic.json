@@ -1,0 +1,17 @@
+{
+ "first_start": "2026-12-17T08:30:00",
+ "heartbeat": "2026-12-17T11:53:19",
+ "pid": 1234,
+ "interval": 5,
+ "stats": {"connections": 10, "internet": 4, "programs_online": 2},
+ "lists": {"feodo_ips": 5, "drop_ranges": 1759},
+ "dns_status": "needs Administrator",
+ "elevated": false,
+ "flags": {"unsigned:C:\\ProgramData\\Sonarr\\bin\\Sonarr.exe": "2026-12-17T09:22:02"},
+ "ignore": ["Sonarr", "foo.exe"],
+ "programs": {
+  "C:\\ProgramData\\Sonarr\\bin\\Sonarr.exe": {"name": "Sonarr", "path": "C:\\ProgramData\\Sonarr\\bin\\Sonarr.exe",
+    "first_seen": "2026-12-17T09:22:00", "last_seen": "2026-12-17T11:50:00", "risky": false,
+    "signature": {"status": "NotSigned", "signer": ""}, "remotes": ["172.66.169.148"], "checked_alert": true}
+ }
+}

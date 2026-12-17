@@ -1,0 +1,14 @@
+
+Interface: 192.168.50.10 --- 0x9
+  Internet Address      Physical Address      Type
+  192.168.50.1          60-cf-84-00-00-01     dynamic   
+  192.168.50.7          ac-41-6a-00-00-07     dynamic   
+  192.168.50.116        52-72-ce-00-01-16     dynamic   
+  192.168.50.255        ff-ff-ff-ff-ff-ff     static    
+  224.0.0.22            01-00-5e-00-00-16     static    
+  239.255.255.250       01-00-5e-7f-ff-fa     static    
+
+Interface: 192.168.142.1 --- 0x14
+  Internet Address      Physical Address      Type
+  192.168.142.254       00-50-56-00-00-fe     dynamic   
+  192.168.142.255       ff-ff-ff-ff-ff-ff     static    

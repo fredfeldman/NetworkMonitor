@@ -7,3 +7,4 @@ __pycache__/
 .venv/
 # Local snapshot taken before the Phase 1 refactor
 _backup/
+.claude/

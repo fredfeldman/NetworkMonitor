@@ -255,3 +255,13 @@ They use recorded tool output and a throwaway data folder, so they don't touch y
 - **Review the first baseline.** It assumes everything on the network right now belongs to you. Go through `devices` and use `forget` on anything you don't recognise. Phones, smart-home gadgets and TVs often sleep through the first sweep, so expect a few "new device" alerts for your own kit in the first day or two. Approve them with `trust`.
 - **"random MAC"** means the device uses a private Wi-Fi address (normal for iPhones, Android and Windows laptops). These devices can come back as "new" when the address rotates.
 - **Limits:** it sees devices on your own subnet only, and it watches the ports and logons of this PC only. It is not a substitute for keeping the router firmware updated, using a strong Wi-Fi password (WPA2/WPA3) and turning off WPS and UPnP on the router.
+
+## Licence
+
+Copyright (C) 2026 Fred Feldman
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License](LICENSE) for more details.
+
+SPDX-License-Identifier: GPL-3.0-or-later

@@ -11,7 +11,7 @@ The commands marked **PowerShell** run on your Windows PC from the netmon folder
 | Item | Requirement | Notes |
 |---|---|---|
 | Raspberry Pi | **Pi 5** recommended. A Pi 4 or Pi 3B+ also works. | netmon itself uses about 100 MB of RAM and very little CPU. |
-| Operating system | **Raspberry Pi OS Bookworm or later, 64-bit**. The Lite version is enough. | It must come with Python 3.11 or newer. Bookworm does; Bullseye doesn't. |
+| Operating system | **Raspberry Pi OS Trixie (Debian 13) or Bookworm (Debian 12), 64-bit**. The Lite version is enough. Trixie, the current release, is recommended for a new install. | It must come with Python 3.11 or newer: Trixie has 3.13, Bookworm 3.11. Bullseye and older won't work. |
 | Power supply | **The official 27 W USB-C supply** for a Pi 5 (15 W for a Pi 4) | Weak supplies cause crashes and corrupted data. netmon alerts you when the Pi reports under-voltage. |
 | Storage | A 32 GB or larger **high-endurance microSD card**, or an SSD | netmon's database is only a few MB. An SSD is needed later, for Pi-hole and Suricata logs. |
 | Network | **Wired Ethernet** to a LAN port on the ASUS router | Wi-Fi works, but a cable makes scans more reliable and keeps the Pi's address stable. |
@@ -67,7 +67,7 @@ In the ASUS router (`http://192.168.50.1`), go to **LAN → DHCP Server → Manu
 ```powershell
 ssh -i "$env:USERPROFILE\.ssh\netmon_pi" USER@192.168.50.23 "cat /etc/os-release | head -1; python3 --version"
 ```
-It should print `Debian GNU/Linux 12 (bookworm)` or later and `Python 3.11` or later, without asking for a password.
+It should print `Debian GNU/Linux 13 (trixie)` or `12 (bookworm)`, and `Python 3.11` or later, without asking for a password.
 
 ### 2e. Update the Pi
 

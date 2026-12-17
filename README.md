@@ -227,7 +227,7 @@ Unregister-ScheduledTask -TaskName netmon -Confirm:$false
 
 On a Pi, netmon runs as two background services: a scan every 15 minutes, and the dashboard, always on and reachable from any computer on your network over HTTPS, with a password. The per-program traffic watcher is Windows-only.
 
-Requires Raspberry Pi OS Bookworm or later (Python 3.11+). Copy this folder to the Pi, then:
+Requires Raspberry Pi OS Bookworm or later (Python 3.11+). **Step-by-step setup and hardware requirements: [docs/raspberry-pi.md](docs/raspberry-pi.md).** In short, copy this folder to the Pi, then:
 
 ```sh
 sudo ./deploy/pi/install.sh

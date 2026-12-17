@@ -1,0 +1,230 @@
+# netmon: home network intrusion monitor
+
+A Python tool for Windows. It watches your home network and this PC for signs of intrusion, and works out what each device on the network is. It needs no installs beyond Python 3.9+ and uses only built-in Windows tools (ping, arp and the PowerShell networking cmdlets).
+
+## What it checks
+
+| Check | Severity | What it catches |
+|---|---|---|
+| New devices | MEDIUM | Any MAC address that isn't in your inventory joins the LAN (a neighbour on your Wi-Fi, a rogue device) |
+| Router MAC change | HIGH | The gateway's MAC changes, the classic sign of ARP spoofing / man-in-the-middle |
+| Router MAC on several IPs | HIGH | Another host answers for your router's address |
+| DNS change | HIGH | Your DNS servers change (DNS hijacking by malware or a compromised router) |
+| New listening program | MEDIUM | A new program on this PC starts accepting network connections (backdoors, unexpected servers) |
+| Risky services | MEDIUM | Telnet, FTP, RDP, VNC or WinRM is open on this PC, or Telnet/FTP is open on the router |
+| Suspicious connections | HIGH | Connections to ports that malware and RATs favour (4444, 6667, 31337, …) |
+| Inbound from internet | HIGH | A public IP is connected to RDP/SSH/SMB/VNC on this PC |
+| Failed logons | HIGH if 5+ | Windows event 4625 bursts (password guessing). **Requires an Administrator prompt.** |
+
+Alerts are printed, appended to `data/alerts.log` and shown as a Windows notification. Each alert fires once. It fires again only if the condition clears and then comes back.
+
+## Watching for suspicious traffic
+
+`traffic.py` runs all the time, started hidden at logon by the **netmon-traffic** scheduled task. Every 5 seconds it reads this PC's connection table, including which program owns each connection, and alerts on:
+
+| Check | Severity | What it catches |
+|---|---|---|
+| Known-bad servers | HIGH | Connections to botnet command servers (abuse.ch Feodo Tracker) or criminal networks (Spamhaus DROP) |
+| Malware ports | HIGH | Connections to ports like 4444, 6667 or 31337 |
+| Remote access from the internet | HIGH | Someone on the internet connected to Remote Desktop, SSH, SMB, VNC… on this PC |
+| Programs in risky folders | HIGH | A program running from Temp, Downloads or Public talking to the internet |
+| Worm-like spreading | HIGH | An unsigned program contacting 30+ internet hosts on the same non-web port within a minute. Programs with a valid digital signature are skipped, because VPNs and game launchers legitimately do this. |
+| Exposed services | MEDIUM | Someone on the internet connected to a service on this PC (port forwarding / UPnP) |
+| Beaconing | MEDIUM | An unsigned program calling the same server at a steady rhythm (malware "checking in") |
+| New unsigned programs | MEDIUM | An unsigned program starts talking to the internet. The first 10 minutes are spent learning which programs are normal. |
+| Network sweep | MEDIUM | A program on this PC contacting 40+ devices on your network within a minute |
+| Port scan | MEDIUM | Another machine probing 6+ services on this PC within a minute |
+| Malware domains | HIGH | This PC looked up a domain on abuse.ch URLhaus, or a name pointing at a known-bad server. Needs the extras below. |
+
+Some background services (antivirus, VPNs) can't be inspected without Administrator rights. For those, the watcher reads the service's program file from Windows' service list and checks that file's signature. It only does this when the file name matches the running process.
+
+Alerts appear in the app (prefixed "Traffic:") and as Windows notifications, at most one notification a minute. An identical alert repeats at most once a day. The app's **Traffic watcher** panel shows whether the watcher is running.
+
+The threat lists are kept in `data/threat/` and refresh once a day.
+
+**Two optional extras:**
+
+- **Malware-domain checks (URLhaus).** abuse.ch now requires a free Auth-Key. Create one at https://auth.abuse.ch/, save it in `data/threat/abusech-auth-key.txt`, then run `python traffic.py update-lists`.
+- **DNS checks.** This version of Windows lets only elevated programs read the DNS cache. To make the watcher run as Administrator, open an **Administrator** PowerShell and run:
+
+  ```powershell
+  Set-ScheduledTask -TaskName netmon-traffic -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest)
+  ```
+
+**Commands:**
+
+```powershell
+python traffic.py status
+```
+Show whether the watcher is running, what it sees right now, and which unsigned programs use the internet.
+
+```powershell
+python traffic.py ignore "Sonarr"
+```
+Stop program alerts for software you trust (use `unignore` to undo).
+
+```powershell
+python traffic.py update-lists
+```
+Refresh the threat lists now.
+
+**Limits:** it sees only this PC's traffic. Your ASUS router's **AiProtection** (Trend Micro) protects every device at the router, and the dashboard can show whether it's on (see below).
+
+## AiProtection status (ASUS router)
+
+The dashboard's Overview has an **AiProtection** panel. Click **Set up** and enter the router's admin username and password. While the app is open, it signs in to the router every 30 minutes and shows:
+
+- whether AiProtection is on
+- whether each protection is on, and since when: malicious sites blocking, two-way IPS, and infected device prevention and blocking
+- how many threats each protection has blocked, when the router reports it
+
+If AiProtection or any protection is off, the Overview's attention list says so. Turn protections on at `https://<router>:8443` > **AiProtection**.
+
+**How the login is protected:**
+- It is encrypted with Windows (DPAPI) in `data/router.cred`, so only your Windows account on this PC can decrypt it.
+- It is only ever sent to the router over HTTPS (port 8443). The router's certificate is remembered on first use. If it ever changes, the login is **not** sent and the panel warns you, because something may be impersonating the router. If you reset or updated the router, just save the login again.
+- After a wrong password, a login lockout or a CAPTCHA request, it stops trying until you save the login again, so it can't lock you out of your router.
+- The ASUS router allows one admin session at a time, so a check may sign you out of the router's web page if you have it open.
+
+```powershell
+python router.py check
+```
+Check AiProtection now and print the result (`status` shows the last check; `forget` deletes the saved login).
+
+
+## Identifying devices
+
+When a device is first seen, netmon works out what it is. It uses only your local network and sends nothing to the internet:
+
+- **Manufacturer**, from the first half of the MAC address, looked up in an offline list (`data/manuf`, from Wireshark).
+- **Names the device gives itself**: Windows (NetBIOS) name, Bonjour/mDNS name, DNS name, UPnP "friendly name".
+- **What it advertises**: Google Cast, AirPlay, HomeKit, printing, Sonos, Spotify Connect and similar.
+- **Its UPnP description** (maker and model, e.g. "Samsung QN43QN90FAFXZA").
+- **Tell-tale open ports**, e.g. 62078 (iPhone/iPad), 8060 (Roku), 9100 (printer), 1400 (Sonos).
+- **The title of its built-in web page**, and its **ping TTL** (a hint at the operating system).
+
+Each device gets a type (Phone, TV / streaming, Printer, Smart home …), a description and a confidence level. Every clue behind the guess is listed in the app. New-device alerts include the guess, e.g. *looks like: Epson ET-8550 Series (Seiko Epson)*.
+
+Devices with a private (random) MAC address and nothing to advertise, usually phones, can only be identified as "Phone, tablet or laptop". Phones that are asleep reveal little, so wake the phone and click **Identify again**.
+
+```powershell
+python netmon.py identify aa:bb:cc:dd:ee:ff
+```
+Identify one device and print the evidence.
+
+```powershell
+python netmon.py identify all
+```
+Re-identify everything online now (about 20 seconds).
+
+```powershell
+python netmon.py update-vendors
+```
+Refresh the manufacturer list. It refreshes at most weekly.
+
+## Dashboard (Network Devices app)
+
+Double-click **Network Devices** on your desktop or in the Start menu, or run:
+
+```powershell
+python app.py
+```
+
+It opens in its own window with five tabs. Every number, bar and alert is clickable and takes you to the details.
+
+- **Overview** shows everything at a glance:
+  - an **All clear** banner, or a list of what needs your attention: devices you marked "not mine" that are online, programs hitting threat lists, high alerts, new devices, a stopped watcher or overdue scans
+  - key numbers
+  - an **alerts per day** chart for the last 14 days, by severity. Hover for counts, or switch to **Table**.
+  - **Protection status**: which checks are on, and which need setup
+  - **devices by type**: click a type to list those devices
+  - **programs using the internet right now**
+  - the latest alerts
+- **Devices** is the device manager:
+  - **New devices to review**, each showing what it looks like and why. The name and type are pre-filled from the guess, so you can correct them and choose **It's mine** or **Not mine**.
+  - the full device list, with search, filters (Online / Unknown / Blocked / type) and sorting
+  - click a row to see the identification evidence, click **Identify again**, rename the device, add notes, change its status or forget it
+- **Traffic** shows this PC's live connections grouped by program, refreshed every 5 seconds:
+  - whether each program is signed, and how many connections it has to the internet, to your network and incoming
+  - anything suspicious
+  - click a program to see its file, its publisher and who it's talking to (devices are shown by name), and to **ignore** it
+  - the traffic watcher's status and its alerts
+- **This PC** shows network details (IP, router, DNS), the background tasks and when they last and next run, how fresh the threat lists are, and every program accepting connections.
+- **Alerts** is the full alert history, searchable, with filters for severity, source (network scan or traffic watcher) and time range.
+
+The **Scan now** button runs a scan, which takes about 30 seconds.
+
+**Not mine** marks a device as an intruder. Every scan that finds it online then raises a HIGH alert and a desktop notification. The app can't kick a device off your network. Block it in your router's admin page and change your Wi-Fi password.
+
+The app's icon is `netmon.ico`. The desktop shortcut and the app window both use it. To redraw it after changing the design, run `python make_icon.py`.
+
+The dashboard page is `ui.html`; `app.py` serves it and its data. The app runs only on this PC: it listens on `127.0.0.1:8765` and can't be reached from other machines. It stops by itself a couple of minutes after you close the window. The background scans keep running whether the app is open or not.
+
+## Usage
+
+```powershell
+python netmon.py scan
+```
+Run one pass. The first run records everything as your trusted baseline.
+
+```powershell
+python netmon.py devices
+```
+List every device seen. **UNKNOWN** marks one you haven't approved.
+
+```powershell
+python netmon.py trust aa:bb:cc:dd:ee:ff --name "Kids iPad"
+```
+Approve a device and give it a name. `trust all` approves every unknown device.
+
+```powershell
+python netmon.py listeners
+```
+Show the programs on this PC that accept connections.
+
+```powershell
+python netmon.py watch --interval 300
+```
+Scan every 5 minutes until you press Ctrl+C.
+
+```powershell
+python netmon.py baseline
+```
+Accept the current router, DNS, devices and ports as normal. Run it after you replace your router or change DNS on purpose.
+
+```powershell
+python netmon.py forget aa:bb:cc:dd:ee:ff
+```
+Remove a device from the inventory.
+
+Add `--no-toast` before the command to turn off desktop notifications.
+
+## Run it automatically
+
+A Task Scheduler task named **netmon** runs `pythonw netmon.py scan` every 15 minutes as your user, with no console window. Notifications appear while you're logged in. Every alert is also written to `data/alerts.log`.
+
+A second task, **netmon-traffic**, starts the traffic watcher at logon and restarts it if it stops.
+
+The scan task doesn't run elevated, so the failed-logon check is off. To turn it on, open an **Administrator** PowerShell and run:
+
+```powershell
+Set-ScheduledTask -TaskName netmon -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest)
+```
+
+To run a scan right away:
+
+```powershell
+Start-ScheduledTask -TaskName netmon
+```
+
+To remove the task:
+
+```powershell
+Unregister-ScheduledTask -TaskName netmon -Confirm:$false
+```
+
+## Tips
+
+- **Review the first baseline.** It assumes everything on the network right now belongs to you. Go through `devices` and use `forget` on anything you don't recognise. Phones, smart-home gadgets and TVs often sleep through the first sweep, so expect a few "new device" alerts for your own kit in the first day or two. Approve them with `trust`.
+- **"random MAC"** means the device uses a private Wi-Fi address (normal for iPhones, Android and Windows laptops). These devices can come back as "new" when the address rotates.
+- **Limits:** it sees devices on your own subnet only, and it watches the ports and logons of this PC only. It is not a substitute for keeping the router firmware updated, using a strong Wi-Fi password (WPA2/WPA3) and turning off WPS and UPnP on the router.

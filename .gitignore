@@ -1,0 +1,9 @@
+# Runtime data: device inventory, alerts, threat lists, saved router login
+data/
+*.cred
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Local snapshot taken before the Phase 1 refactor
+_backup/

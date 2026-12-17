@@ -1,0 +1,234 @@
+# Plan: netmon on a Raspberry Pi 5 (8 GB), a whole-network monitor
+
+## Goal
+
+Move netmon from "watches this Windows PC and the devices on its subnet" to **a dedicated Raspberry Pi 5 that watches traffic from every device on the home network** (phones, TVs, smart plugs, the PCs). It should alert you on your phone wherever you are, and keep the dashboard you already have.
+
+The Windows version stays as it is. Both run from one codebase, with the Windows-only parts behind a platform layer.
+
+## What carries over from the current code
+
+| Today (Windows) | On the Pi |
+|---|---|
+| `identify.py`: vendor lookup, NetBIOS, mDNS, UPnP, port hints, web title, TTL | **Reused almost as-is.** Only `ping` flags (`-n/-w` → `-c/-W`) and `arp` parsing change. |
+| `netmon.py` device inventory, new-device, ARP-spoof, DNS-change and router checks | **Reused.** ARP comes from `ip neigh`, routes from `ip route`, DNS from `/etc/resolv.conf` or Pi-hole. |
+| `traffic.py` `Threats` (Feodo, Spamhaus DROP, URLhaus) | **Reused**, now matched against *every device's* flows and DNS lookups, not only this PC's. |
+| `traffic.py` pattern detectors (beaconing, fan-out/worm, LAN sweep, inbound scan) | **Reused logic, new input.** They take network flows from Suricata instead of the Windows connection table, keyed by device instead of by program. |
+| `app.py` + `ui.html` dashboard | **Reused.** It gets LAN/Tailscale access with a login, and new per-device traffic views. |
+| Windows toasts, Task Scheduler, iphlpapi, Authenticode, event 4625 | **Windows-only.** On the Pi: phone push notifications (ntfy/Telegram), systemd, and no per-program view (a network sensor sees devices, not programs). |
+| `data/state.json`, `traffic.json`, `alerts.log` | **Moved to SQLite**, because flow data from a whole network is too big for JSON files. |
+
+## Network layout: how the Pi sees traffic
+
+Your router is an ASUS (subnet `192.168.50.0/24`) with built-in Wi-Fi. That matters: **Wi-Fi devices talk to the internet inside the router**, so their traffic never crosses a switch port you could mirror on the LAN side.
+
+| Option | What the Pi sees | Effort / risk |
+|---|---|---|
+| **A. Mirror the WAN link (recommended start)**. Put a managed switch with port mirroring (TP-Link TL-SG105E or Netgear GS305E) between the modem and the ASUS router, and mirror that port to the Pi. | All internet traffic from every device, Wi-Fi included. IPv4 is NAT'd, so every flow shows the router's address. Per-device attribution comes from Pi-hole DNS logs (device X looked up `foo.com`, then a flow to `foo.com`'s IP followed). IPv6 flows, if your ISP gives IPv6, keep each device's own address. | Low. Passive: if the Pi dies, nothing breaks. |
+| **B. Pi becomes the router**. The ASUS goes into Access Point mode; the Pi 5 routes between the modem (USB 3 gigabit NIC) and the LAN (built-in port). | Everything with real per-device IPs, including device-to-device traffic on the LAN. Can also block, not just alert. | Higher. The Pi becomes a single point of failure for your internet; NAT, DHCP and firewall all move to the Pi. |
+| **C. DNS only (Pi-hole)** | Domains each device looks up. | Lowest. Part of A anyway. |
+
+**Plan: start with A plus C (phases 1–6). Treat B as an optional later phase (phase 8)** once the sensor has proven itself.
+
+Pi wiring for option A:
+
+- **Built-in Ethernet (eth0)**: management. It plugs into the ASUS LAN and gets a DHCP reservation, e.g. `192.168.50.2`. The dashboard, SSH, Pi-hole and LAN scans use this port.
+- **USB 3 gigabit adapter (eth1)**: capture. It plugs into the switch's mirror port, has no IP address, and runs in promiscuous mode.
+
+## Hardware and budget
+
+| Item | Why | Approx. |
+|---|---|---|
+| Raspberry Pi 5, 8 GB | Suricata with the full ET Open ruleset needs about 2–3 GB of RAM | have |
+| Official 27 W USB-C PSU | The Pi 5 throttles USB power on weaker supplies | $12 |
+| Active Cooler | Suricata keeps all four cores busy | $5 |
+| NVMe SSD (M.2 HAT+ with 256 GB) or USB 3 SSD | Flow and DNS logs wear out SD cards in months | $30–45 |
+| USB 3 gigabit NIC (Realtek RTL8153 based) | Separate capture port | $15 |
+| Managed switch with port mirroring | Option A | $30 |
+
+### Resource budget on the Pi
+
+| Component | RAM | CPU |
+|---|---|---|
+| Suricata (af-packet, ET Open, 4 threads) | 2–3 GB | most of it, scales with traffic |
+| Pi-hole | ~100 MB | low |
+| netmon (collectors, detectors, dashboard) | ~200–400 MB | low–moderate |
+| SQLite and OS | ~500 MB | low |
+
+Expected throughput is a few hundred Mbps up to about 1 Gbps of inspected traffic, depending on ruleset size. **Phase 4 measures the real figure on your line**, using Suricata's packet-drop counters.
+
+## Software architecture
+
+```
+                  ┌───────── Pi 5 ─────────────────────────────────────────┐
+mirror port ─eth1─► Suricata ──eve.json (alert, flow, dns, tls, http)──┐   │
+                  │                                                     ▼   │
+LAN ─────────eth0─► Pi-hole (DNS for all devices) ──FTL query log──► netmon │
+                  │ ASUS syslog (udp/514) ───────────────────────────► collectors
+                  │ LAN scanner (ping/ip neigh/identify.py) ────────►   │   │
+                  │                                                     ▼   │
+                  │                              detectors ──► SQLite ◄── dashboard (app.py + ui.html)
+                  │                                  │                       │  over LAN / Tailscale
+                  │                                  └──► notifier: ntfy / Telegram / email
+                  └─────────────────────────────────────────────────────────┘
+```
+
+Proposed code layout. It is a refactor of the current flat files:
+
+```
+netmon/
+  core/        config (TOML), db (SQLite, migrations), alerts (dedupe, severity, suppression), devices
+  platform/    windows.py (today's PowerShell/iphlpapi code), linux.py (ip, ss, /proc)
+  collectors/  lan_scan, suricata_eve (tails eve.json), pihole (FTL db), router_syslog, pc_local (Windows only)
+  detectors/   new_device, arp_spoof, dns_change, threat_intel, beaconing, fanout, scans,
+               volume_anomaly, new_country_asn, device_profile, suricata_alerts
+  identify/    today's identify.py
+  notify/      ntfy, telegram, email, windows_toast
+  web/         app.py, ui.html
+deploy/pi/     install.sh, systemd units, suricata overrides, pihole setup notes
+tests/         unit tests plus recorded fixtures (eve.json samples, pcaps, arp/ip output)
+```
+
+Native services under **systemd**, no Docker: Suricata from apt, Pi-hole from its installer, and netmon in a Python venv. That keeps capture performance high and makes debugging simpler on a Pi.
+
+## Phases
+
+Each phase ends with something working that you can use.
+
+### Phase 0: Hardware and base OS (about half a day)
+
+- Flash **Raspberry Pi OS Lite 64-bit**, boot from the SSD, and set up SSH key login only.
+- Give eth0 a DHCP reservation on the ASUS. Leave eth1 unconfigured.
+- Wire the managed switch between modem and router, then mirror the uplink port to the eth1 port.
+- **Done when:** `sudo tcpdump -i eth1 -c 50` on the Pi shows internet traffic from other devices, e.g. a phone loading a web page.
+
+### Phase 1: Portability refactor, on Windows (2–3 days)
+
+- Split the flat files into the layout above. Move Windows calls (PowerShell, iphlpapi, Authenticode, toasts, event log) into `platform/windows.py`.
+- Replace `state.json`, `traffic.json` and `alerts.log` with SQLite (WAL mode): `devices`, `alerts`, `flows`, `dns_queries`, `settings`. Include a one-time importer from the existing JSON files, so your trusted devices and names carry over.
+- Add a config file (`netmon.toml`) for subnets, interfaces, thresholds, notification targets and retention.
+- Add a pytest suite using recorded command output, so behaviour can be checked before touching the Pi.
+- **Done when:** the Windows app behaves exactly as today (scan, traffic watcher, dashboard) on the new structure, and the tests pass.
+
+### Phase 2: netmon running on the Pi (2 days)
+
+- Write `platform/linux.py`: ping sweep, `ip neigh`, `ip route`, `ss -tunap` for the Pi's own sockets, and `/etc/resolv.conf`.
+- Port the ping and arp details in `identify.py`. Add the optional `nmap` and `arping` paths where they help.
+- Write `deploy/pi/install.sh` (venv, user, directories, systemd units `netmon-scan.timer`, `netmon-web.service`).
+- Dashboard listens on eth0 with a **login** (password hash in config, session cookie, CSRF token on POSTs). The current version relies on 127.0.0.1-only access, which no longer applies once it is reachable over the LAN.
+- Add self-checks for the Pi itself: SSH brute force from the journal, new listening services, disk space, CPU temperature.
+- **Done when:** the Pi runs scans every 15 minutes, finds and identifies all devices, and the dashboard opens from your PC's browser at `http://192.168.50.2:8765` after login.
+
+### Phase 3: DNS visibility with Pi-hole (1–2 days)
+
+- Install Pi-hole. Set it as the DNS server in the ASUS DHCP settings, so every device uses it and each query carries the device's own IP.
+- Write the `collectors/pihole` reader for Pi-hole's FTL database: per-device query history, stored in `dns_queries`.
+- Detectors:
+  - lookups of URLhaus domains, plus the threat feeds Pi-hole blocks
+  - DGA-looking names (high-entropy random domains)
+  - a burst of NXDOMAIN replies, a sign of malware hunting for its command server
+  - devices that bypass Pi-hole: DNS to other servers on port 53, or DoH to known resolvers, seen in Suricata flows from phase 4
+- Dashboard: a "Domains" panel on each device page.
+- **Done when:** a phone looking up a test-listed domain raises an alert naming that phone.
+
+### Phase 4: Traffic sensor with Suricata (2–3 days)
+
+- Install Suricata and configure af-packet on eth1 with cluster_flow and 4 threads. Turn on `eve.json` types: alert, flow, dns, tls (SNI), http.
+- Add `suricata-update` with **ET Open** on a daily systemd timer, plus a disable list for rules that are noisy at home.
+- Write `collectors/suricata_eve`: tail `eve.json`, which is rotated by logrotate, and write flows and alerts into SQLite.
+- **Device attribution** (option A): IPv6 uses its address directly. For IPv4 behind NAT, match each flow's destination IP to the most recent Pi-hole answer containing that IP, and take the device that asked. If several devices asked, mark it "probably X". When nothing matches, the flow belongs to "unattributed".
+- Map Suricata severities onto netmon's HIGH, MEDIUM and INFO levels. Each alert fires once and repeats only if the condition clears and comes back, as today.
+- Sensor health: packet-drop %, capture errors and eve.json lag, shown on the dashboard. Alert if the sensor stops or drops more than 5 %.
+- **Done when:** `curl http://testmynids.org/uid/index.html` from any device raises a Suricata alert in netmon, and drop rate stays under 1 % at your normal internet load. Record the measured throughput here.
+
+### Phase 5: Behaviour detectors on network flows (3–4 days)
+
+Port and extend the `traffic.py` logic so it works per device instead of per program:
+
+| Detector | Source | Severity |
+|---|---|---|
+| Known-bad IPs (Feodo, Spamhaus DROP) | flows | HIGH |
+| Beaconing: steady-interval connections to one server | flows + `statistics` (as today) | MEDIUM |
+| Worm-like fan-out: many internet hosts on one non-web port | flows (today's `FANOUT_LIMIT`) | HIGH |
+| Inbound connections from the internet reaching a device (port forward / UPnP exposure) | flows | MEDIUM–HIGH |
+| Unusual upload volume: a device sends far more than its own 14-day baseline | flow bytes per device per hour | MEDIUM |
+| New country or network (ASN) for a device that normally talks to a fixed set, e.g. a smart plug | flows + offline GeoLite2/ip2asn database | MEDIUM |
+| IoT profile breach: a device classed as Smart home or TV opens SSH/Telnet or other ports it never used | flows + `identify` type | HIGH |
+| Tor, anonymiser or VPN use from a device that never did before | Tor exit list, TLS SNI | INFO–MEDIUM |
+| Old, self-signed or expired TLS certificates to odd ports | eve tls | INFO |
+
+- A learning period of 7 days per new device before the baseline detectors alert. Per-device and per-detector "ignore" options, like today's `traffic.py ignore`.
+- **Done when:** each detector has unit tests on synthetic flows, and three live tests on the Pi alert correctly:
+  - an `nmap` scan from a laptop
+  - a script that beacons every 60 s
+  - a large upload
+
+### Phase 6: Alerts on your phone and remote access (1 day)
+
+- Notifiers:
+  - **ntfy** (self-hosted on the Pi or ntfy.sh) as the default phone push
+  - Telegram bot and email (SMTP) as alternatives
+  - an optional daily digest
+- Rate limits: HIGH alerts go out right away. MEDIUM alerts are batched every 15 minutes. INFO alerts appear only in the digest.
+- **Tailscale** on the Pi lets you reach the dashboard from anywhere. No ports are opened on the ASUS.
+- **Done when:** an alert reaches your phone on mobile data within a minute, and the dashboard opens over Tailscale.
+
+### Phase 7: Dashboard updates (2–3 days)
+
+- **Overview**: add a sensor health card (drop rate, CPU temperature, disk) and an "Internet traffic today by device" chart.
+- **Devices**: each device gets new tabs: *Traffic* (top destinations, bytes, countries), *Domains*, *Alerts*, and a 24 h activity timeline.
+- **Traffic** tab: the per-program view stays for the Windows PC. On the Pi it shows live flows by device, plus Suricata alerts with the rule text and a link to the rule.
+- **Settings** page: thresholds, ignore lists, notification targets, and the password, so day-to-day changes need no SSH.
+- Mobile-friendly layout, since you'll open it from your phone.
+
+### Phase 8 (optional): Pi as router, with blocking
+
+- ASUS goes into AP mode. The Pi 5 takes over routing, NAT (nftables), DHCP and DNS.
+- Gains:
+  - exact per-device attribution
+  - visibility of LAN-to-LAN traffic
+  - real **blocking**: "Not mine" devices get quarantined through an nftables set, and known-bad IPs are dropped
+- Only worth doing once phases 1–7 have run stably for a few weeks. Keep a written rollback (re-enable router mode on the ASUS).
+
+### Phase 9: Reliability and upkeep (1 day, then ongoing)
+
+- Retention:
+  - raw flows for 14 days
+  - hourly per-device summaries for 1 year
+  - DNS for 30 days
+  - alerts forever
+  - nightly SQLite `VACUUM` and an integrity check
+- systemd watchdogs and restart-on-failure for every service. netmon alerts if Suricata, Pi-hole or the scanner stops reporting.
+- Unattended security updates for the OS. Suricata rules refresh daily, threat lists daily, the vendor list weekly.
+- Nightly backup of config and database to your PC or NAS.
+- Firewall on the Pi (nftables or ufw): dashboard, SSH and DNS reachable from the LAN and Tailscale only.
+
+## Testing approach
+
+- **Unit tests** for every collector and detector, using recorded fixtures (`ip neigh` output, eve.json lines, Pi-hole rows).
+- **Replay tests**: `tcpreplay` of public malware-traffic pcaps (e.g. malware-traffic-analysis.net samples) onto eth1 on the Pi, to check end-to-end alerts.
+- **Live checks** in each phase's "Done when" list: testmynids.org, nmap, the beacon script and a large upload.
+- **False-positive review**: one week of normal family use after phase 5. Tune thresholds and the rule disable list until there are no more than about 2 MEDIUM alerts a day.
+
+## Rough timeline
+
+| Phase | Effort |
+|---|---|
+| 0 Hardware and OS | ½ day |
+| 1 Refactor (Windows) | 2–3 days |
+| 2 netmon on the Pi | 2 days |
+| 3 Pi-hole / DNS | 1–2 days |
+| 4 Suricata sensor | 2–3 days |
+| 5 Behaviour detectors | 3–4 days |
+| 6 Phone alerts and Tailscale | 1 day |
+| 7 Dashboard | 2–3 days |
+| 9 Reliability | 1 day |
+| **Total (without phase 8)** | **about 3 weeks of focused work** |
+
+## Open questions
+
+1. **Internet speed?** It decides whether full ET Open fits or the ruleset needs trimming. Up to about 500 Mbps should be comfortable.
+2. **Does your ISP give IPv6?** If yes, per-device attribution in option A is much better.
+3. **ASUS model and firmware** (stock or Asuswrt-Merlin)? Merlin allows richer syslog and scripts, and AiProtection can stay on alongside the Pi.
+4. **Notifications:** ntfy, Telegram or email?
+5. **Keep the Windows traffic watcher running too?** Recommended. It is the only part that can say *which program* on the PC made a connection, which the Pi cannot see.

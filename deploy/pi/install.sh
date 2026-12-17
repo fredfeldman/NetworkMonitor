@@ -68,7 +68,7 @@ say "Installing the code in $APP"
 install -d -o root -g root -m 755 "$APP"
 rm -rf "$APP/netmonitor"
 cp -r "$SRC/netmonitor" "$APP/"
-cp "$SRC"/{netmon.py,traffic.py,app.py,router.py,netmon.example.toml,README.md,PLAN.md} "$APP/"
+cp "$SRC"/{netmon.py,traffic.py,app.py,router.py,netmon.example.toml,README.md,PLAN.md,LICENSE} "$APP/"
 [[ -f "$SRC/netmon.ico" ]] && cp "$SRC/netmon.ico" "$APP/"
 find "$APP" -name __pycache__ -prune -exec rm -rf {} +
 chown -R root:root "$APP"

@@ -56,6 +56,20 @@ class WatcherTest(DataDirTest):
         self.assertEqual((a["sev"], a["source"]), ("HIGH", "Traffic"))
         self.assertIn("good.exe is connected to 185.220.101.66:443, a Feodo Tracker", a["msg"])
 
+    def test_ignored_signed_program_skips_threat_lists(self):
+        store.set_ignored("good", True)
+        self.w.refresh_context()
+        self.w.tick([conn(100, "8.8.8.8", 443)])  # signature gets checked
+        self.w.tick([conn(100, "185.220.101.66", 81)])
+        self.assertEqual(self.messages(), [])
+
+    def test_ignored_unsigned_program_still_hits_threat_lists(self):
+        store.set_ignored("unsigned", True)
+        self.w.refresh_context()
+        self.w.tick([conn(300, "8.8.8.8", 443)])
+        self.w.tick([conn(300, "185.220.101.66", 443)])
+        self.assertTrue(any("unsigned.exe is connected to 185.220.101.66" in m for m in self.messages()))
+
     def test_identical_alert_repeats_at_most_daily(self):
         for _ in range(3):
             self.w.tick([conn(100, "185.220.101.66", 443)])

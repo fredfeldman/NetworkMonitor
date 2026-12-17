@@ -207,7 +207,9 @@ class Watcher:
             # Known-bad destinations.
             if public:
                 hit = self.threats.ip_hit(ra)
-                if hit:
+                # An ignored program is still reported unless it is also verified-signed, so
+                # ignoring an unsigned app can't hide a real connection to a criminal server.
+                if hit and not (self.ignored(path, name) and self.verified_signed(path, name)):
                     self.alert("HIGH", f"{who} is {'receiving a connection from' if inbound else 'connected to'} "
                                        f"{ra}:{rp if not inbound else lp}, a {hit}. If you don't recognise this, "
                                        "disconnect the PC from the network and run a malware scan.",

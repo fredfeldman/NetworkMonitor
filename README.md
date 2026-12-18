@@ -2,7 +2,7 @@
 
 A home-network intrusion monitor for Windows and the Raspberry Pi. It finds every device on your network and works out what it is, watches which programs on your PC connect where, checks your ASUS router's AiProtection, and shows it all in one dashboard.
 
-It's written in plain Python 3 with no packages to install. It uses only the tools built into Windows (or Linux on the Pi).
+It's written in plain Python 3 with no packages to install. It uses only the tools built into Windows (or Linux on the Pi). The one exception is the optional packet sensor, which needs Wireshark.
 
 **Version 1.0.0** · [Quick start](QuickStart.md) · [User manual](UserManual.md) · [Raspberry Pi guide](docs/raspberry-pi.md) · Licence: GPL-3.0-or-later
 
@@ -14,7 +14,7 @@ It's written in plain Python 3 with no packages to install. It uses only the too
 
 - **Network scan, every 15 minutes.** Alerts on new devices, devices you've marked as not yours coming back, ARP spoofing (a change to your router's hardware address), DNS changes, new programs accepting connections on your PC, and risky services such as Telnet or Remote Desktop.
 - **Device identification.** Names each device's maker, model and type from its hardware address, the names it announces, the services it offers and its open ports. It uses only your own network.
-- **Traffic watcher.** Watches this PC's connections all the time, program by program. Alerts on connections to known botnet servers (abuse.ch Feodo Tracker) and criminal networks (Spamhaus DROP), unsigned programs going online, programs running from Temp or Downloads, worm-like spreading, network sweeps, port scans and "beaconing". With Wireshark installed, an optional packet sensor also checks every DNS lookup and the site name of each HTTPS connection.
+- **Traffic watcher.** Watches this PC's connections all the time, program by program. Alerts on connections to known botnet servers (abuse.ch Feodo Tracker) and criminal networks (Spamhaus DROP), unsigned programs going online, programs running from Temp or Downloads, worm-like spreading, network sweeps, port scans and "beaconing". With Wireshark installed, an optional packet sensor also checks every DNS lookup and the site name of each HTTPS connection ([setup](UserManual.md#packet-sensor-wireshark)).
 - **Router AiProtection status.** Shows whether each of your ASUS router's protections is on, and how many threats it has blocked. The router login is encrypted and sent only to the router, over HTTPS.
 - **Dashboard.** Overview, Devices, Traffic, This PC and Alerts tabs. Name devices, mark them as yours or not, ignore programs you trust, and search the alert history.
 - **Alerts** appear in the dashboard and as desktop notifications, and are kept in the history.
@@ -72,6 +72,7 @@ The scan and dashboard then run as services, with the dashboard reachable from y
 | `netmonitor/platform/` | Operating-system specifics: `windows.py` (PowerShell, Win32 APIs, DPAPI, notifications) and `linux.py` (Raspberry Pi) |
 | `netmonitor/scan.py` | The network scan and its checks |
 | `netmonitor/traffic.py` | The traffic watcher |
+| `netmonitor/sniffer.py` | The traffic watcher's optional packet sensor (Wireshark's tshark) |
 | `netmonitor/threats.py` | Threat lists |
 | `netmonitor/identify.py` | Device identification |
 | `netmonitor/router.py` | ASUS AiProtection status |

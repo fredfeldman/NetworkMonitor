@@ -685,7 +685,7 @@ function renderChecks() {
       trTask?.missing ? "task missing" : trTask ? trTask.state : "checking…"],
     [listAge < 3 * 86400 ? "ok" : "warn", "Threat lists", `${fmt(ls.feodo_ips)} botnet servers, ${fmt(ls.drop_ranges)} criminal networks`,
       ls.drop_updated ? "updated " + ago(ls.drop_updated) : "not downloaded"],
-    [ls.urlhaus_key ? "ok" : "off", "Malware-domain list", ls.urlhaus_key ? `${fmt(ls.malware_domains)} domains` : "Needs a free abuse.ch Auth-Key (see README)",
+    [ls.urlhaus_key ? "ok" : "off", "Malware-domain list", ls.urlhaus_key ? `${fmt(ls.malware_domains)} domains` : "Needs a free abuse.ch Auth-Key (see the user manual)",
       ls.urlhaus_key ? "on" : "off"],
     [t.dns_status === "on" ? "ok" : "off", "DNS lookups check", t.dns_status === "on" ? "Checks which sites this PC looked up" : "Needs the watcher to run as Administrator",
       t.dns_status === "on" ? "on" : "off"],
@@ -698,7 +698,7 @@ function renderChecks() {
         `Protects every device at the router (${on} of ${v.features.length} protections on)`, v.enabled ? "on" : "off"]; })(),
     [sys.logon_check ? "ok" : "off", "Failed sign-in check",
       sys.logon_check ? (pi ? "Watches for SSH password guessing on this Pi" : "Watches for password guessing on this PC")
-                      : (pi ? "Needs the netmon account to read the system journal (see README)" : "Needs the scan to run as Administrator"),
+                      : (pi ? "Needs the netmon account to read the system journal (see the Raspberry Pi guide)" : "Needs the scan to run as Administrator"),
       sys.logon_check ? "on" : "off"],
   ];
   const icon = {ok: "✓", warn: "!", bad: "!", off: "–"};

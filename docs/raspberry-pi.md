@@ -80,9 +80,9 @@ sudo apt update && sudo apt full-upgrade -y && sudo reboot
 
 ### 3a. Package the code and your device names
 
-**PowerShell**, from the netmon folder. `phase2` is the branch with Pi support; use `main` once it has been merged:
+**PowerShell**, from the netmon folder:
 ```powershell
-git archive --format=tar.gz -o "$env:TEMP\netmon.tar.gz" phase2
+git archive --format=tar.gz -o "$env:TEMP\netmon.tar.gz" main
 ```
 The next command takes a copy of your device names, notes and trust decisions from the Windows database. It's safe to run while netmon is running, and it doesn't change the database:
 ```powershell

@@ -1,6 +1,6 @@
 [Unit]
 Description=netmon dashboard
-Documentation=file:///opt/netmon/README.md
+Documentation=file:///opt/netmon/UserManual.md
 Wants=network-online.target
 After=network-online.target
 

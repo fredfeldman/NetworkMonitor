@@ -15,6 +15,11 @@ alert_repeat_hours = 24     # an identical alert repeats at most daily
 fanout_limit = 30           # distinct internet hosts on one non-web port within a minute
 lan_sweep_limit = 40        # distinct LAN hosts within a minute
 inscan_ports = 6            # distinct local services one host touches within a minute
+# Optional packet sensor: needs Wireshark (with Npcap) installed. It reads every DNS lookup
+# and the site name of each HTTPS connection, and checks them against the malware-domain list.
+packet_sensor = false
+tshark = ""                 # path to tshark.exe; blank = find it
+capture_interfaces = []     # adapter names, e.g. ["Wi-Fi"]; blank = every connected adapter
 
 [dashboard]
 host = "127.0.0.1"

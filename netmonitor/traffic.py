@@ -13,6 +13,9 @@ looks for:
   * this PC suddenly contacting many machines (worm or scanner behaviour)
   * another machine probing several services on this PC (port scan)
 
+With [traffic] packet_sensor = true and Wireshark installed, sniffer.py also reads every
+DNS lookup and the site name of each HTTPS connection off the wire (see sniffer.py).
+
 Alerts are stored with netmon's other alerts (shown in the Network Devices app) and
 raise desktop notifications.
 
@@ -25,6 +28,7 @@ raise desktop notifications.
 from __future__ import annotations
 
 import argparse
+import atexit
 import ipaddress
 import os
 import statistics
@@ -37,6 +41,7 @@ from .core import config, store
 from .core.util import RESET, SEV_COLOR, is_loopback, is_public, now_iso
 from .platform import current as plat
 from .scan import REMOTE_ADMIN_PORTS, SUSPICIOUS_REMOTE_PORTS
+from .sniffer import PacketSensor, find_tshark, interface_names
 from .threats import Threats, abusech_key, key_file, refresh_lists
 
 WEB_PORTS = {53, 80, 123, 443, 853, 8080, 8443, 5228, 3478, 19302}
@@ -94,6 +99,8 @@ class Watcher:
         self.subnet = None
         self.stats = {}
         self.dns_status = "starting"
+        self.sensor: PacketSensor | None = None
+        self.sensor_status = "off"
 
     # --- helpers
     def alert(self, sev: str, msg: str, key: str) -> None:
@@ -339,15 +346,91 @@ class Watcher:
     def check_dns(self) -> None:
         self.dns_status, rows = plat.dns_cache()
         for name, value in rows:
-            hit = self.threats.domain_hit(name) if self.threats.domains else ""
-            if hit:
-                self.alert("HIGH", f"This PC looked up {name}, a known malware-distribution domain (URLhaus). "
-                                   "Something on this PC may be trying to download malware.", f"dns:{hit}")
+            self.check_lookup(name, [value])
+
+    def check_lookup(self, name: str, values: list[str]) -> None:
+        """One DNS lookup, from the DNS cache or the packet sensor, against the threat lists."""
+        hit = self.threats.domain_hit(name) if self.threats.domains else ""
+        if hit:
+            self.alert("HIGH", f"This PC looked up {name}, a known malware-distribution domain (URLhaus). "
+                               "Something on this PC may be trying to download malware.", f"dns:{hit}")
+        for value in values:
             if value and is_public(value):
                 why = self.threats.ip_hit(value)
                 if why:
                     self.alert("HIGH", f"This PC looked up {name}, which points to {value}, a {why}.",
                                f"dnsip:{name}:{value}")
+
+    # --- packet sensor (optional: Wireshark's tshark)
+    def start_sensor(self) -> None:
+        if not config.get("traffic", "packet_sensor"):
+            self.sensor_status = "off"
+            return
+        tshark = find_tshark(config.get("traffic", "tshark"))
+        if not tshark:
+            self.sensor_status = "tshark not found (install Wireshark, or set [traffic] tshark)"
+            return
+        interfaces = self.sensor_interfaces()
+        if not interfaces:
+            self.sensor_status = "no connected network adapter"
+            return
+        self.sensor = PacketSensor(tshark, interfaces, config.data_dir() / "tshark", plat.connections,
+                                   lambda pid: "" if pid in plat.SYSTEM_PIDS else plat.process_path(pid))
+        atexit.register(self.sensor.stop)
+        try:
+            self.sensor.start()
+            self.sensor_status = "starting"
+        except OSError as e:
+            self.sensor_status = f"error: {e}"
+
+    @staticmethod
+    def sensor_interfaces() -> list[str]:
+        return interface_names(config.get("traffic", "capture_interfaces")) or plat.capture_interfaces()
+
+    def refresh_sensor(self) -> None:
+        """Follow adapters coming and going (a VPN connecting, say) when watching all of them."""
+        if not self.sensor or interface_names(config.get("traffic", "capture_interfaces")):
+            return
+        interfaces = plat.capture_interfaces()
+        if interfaces and sorted(interfaces) != sorted(self.sensor.interfaces):
+            self.sensor.restart(interfaces)
+
+    def check_packets(self, events: list[dict] | None = None) -> None:
+        if events is None:
+            if not self.sensor:
+                return
+            events = self.sensor.poll()
+            self.sensor_status = self.sensor.status
+        for ev in events:
+            if ev["kind"] == "dns":
+                self.check_lookup(ev["name"], ev["answers"])
+            elif ev["kind"] == "tls":
+                self.check_site(ev)
+
+    def check_site(self, ev: dict) -> None:
+        """A program asked for an HTTPS site by name (TLS SNI)."""
+        pid, path = ev.get("pid"), ev.get("path") or ""
+        if path:
+            name = plat.program_name(path)
+        else:
+            path, name = self.proc(pid) if pid else ("", "")
+        if name:
+            who = plat.display_name(path, name)
+        elif pid:
+            who = f"A program that has since closed (process {pid})"
+        else:
+            who = "Something on this PC (a program that has since closed, or a virtual machine)"
+        site, dst = ev["name"], ev["dst"]
+        if name and is_public(dst):
+            rec = self.program_record(path, name)
+            if site not in rec.setdefault("sites", []):
+                rec["sites"] = (rec["sites"] + [site])[-20:]
+        hit = self.threats.domain_hit(site) if self.threats.domains else ""
+        # As for known-bad servers, ignoring an unsigned program doesn't hide this.
+        if hit and not (name and self.ignored(path, name) and self.verified_signed(path, name)):
+            self.alert("HIGH", f"{who} opened an encrypted connection to {site} ({dst}), a known "
+                               "malware-distribution domain (URLhaus). If you don't recognise this, disconnect "
+                               "the PC from the network and run a malware scan.", f"site:{name}:{hit}")
 
     def save(self) -> None:
         cutoff = time.time() - 30 * 86400
@@ -359,6 +442,8 @@ class Watcher:
         self.ignore = {i.lower() for i in store.ignored()}  # pick up `ignore` from the command line / app
         status = {"heartbeat": now_iso(), "pid": os.getpid(), "interval": self.interval,
                   "stats": self.stats, "lists": self.threats.summary(), "dns_status": self.dns_status,
+                  "sensor_status": self.sensor_status,
+                  "sensor_counts": dict(self.sensor.counts) if self.sensor else {},
                   "elevated": plat.is_admin(), "first_start": self.first_start}
         store.save_traffic(self.programs, self.flags, status)
 
@@ -366,11 +451,13 @@ class Watcher:
         self.refresh_context()
         refresh_lists()
         self.threats.load()
+        self.start_sensor()
         last_save = last_dns = last_lists = last_ctx = 0.0
         while True:
             started = time.time()
             try:
                 self.tick()
+                self.check_packets()
                 if started - last_dns >= self.dns_every:
                     self.check_dns()
                     last_dns = started
@@ -380,6 +467,7 @@ class Watcher:
                     last_lists = started
                 if started - last_ctx >= 300:
                     self.refresh_context()
+                    self.refresh_sensor()
                     last_ctx = started
                 self.flush_toasts()
                 if started - last_save >= self.save_every:
@@ -406,6 +494,7 @@ def status() -> dict:
         age = None
     return {"running": age is not None and age < HEARTBEAT_STALE, "heartbeat": hb, "stats": t.get("stats", {}),
             "lists": t.get("lists", {}), "dns_status": t.get("dns_status", ""),
+            "sensor_status": t.get("sensor_status", "off"), "sensor_counts": t.get("sensor_counts", {}),
             "ignored": store.ignored(), "first_start": t.get("first_start") or store.get_kv("traffic", {}).get("first_start")}
 
 
@@ -437,6 +526,9 @@ def cmd_status(args):
           f"{ls.get('malware_domains', 0)} malware domains"
           f"{'' if ls.get('urlhaus_key') else ' (add an abuse.ch Auth-Key to enable)'}")
     print(f"DNS lookup checks: {s['dns_status'] or '?'}")
+    sc = s["sensor_counts"]
+    print(f"Packet sensor: {s['sensor_status']}"
+          + (f" ({sc.get('dns', 0)} DNS lookups, {sc.get('tls', 0)} HTTPS site names read)" if sc else ""))
     ignore = {i.lower() for i in s["ignored"]}
     unsigned = [p for p in store.load_programs().values()
                 if p.get("risky") or (p.get("signature") and p["signature"].get("status") != "Valid")]

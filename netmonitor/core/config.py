@@ -27,6 +27,9 @@ DEFAULTS: dict = {
         "fanout_limit": 30,          # distinct internet hosts on one non-web port within a minute
         "lan_sweep_limit": 40,       # distinct LAN hosts within a minute
         "inscan_ports": 6,           # distinct local services one host touches within a minute
+        "packet_sensor": False,      # also read DNS lookups and HTTPS site names with Wireshark's tshark
+        "tshark": "",                # path to tshark; blank = find it
+        "capture_interfaces": [],    # adapters to watch; blank = every connected one
     },
     "dashboard": {
         "host": "127.0.0.1",

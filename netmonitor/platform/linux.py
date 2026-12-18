@@ -149,6 +149,12 @@ def get_network() -> dict | None:
             "mac": addr["mac"], "dns": _dns_servers()}
 
 
+def capture_interfaces() -> list[str]:
+    """The interface with the default route, for the packet sensor."""
+    net = get_network()
+    return [net["alias"]] if net else []
+
+
 def ping_cmd(ip: str, timeout_ms: int = 500) -> list[str]:
     return ["ping", "-c", "1", "-W", str(max(1, round(timeout_ms / 1000))), ip]
 

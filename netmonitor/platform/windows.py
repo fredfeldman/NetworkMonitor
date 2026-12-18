@@ -173,6 +173,14 @@ if ($c) {
             "mac": (data.get("mac") or "").replace("-", ":").lower(), "dns": sorted(set(dns))}
 
 
+def capture_interfaces() -> list[str]:
+    """Names of the network adapters that are connected, for the packet sensor. A VPN carries
+    the readable traffic on its own adapter, so every connected one is watched."""
+    data = powershell("ConvertTo-Json -Compress -InputObject @(Get-NetAdapter | "
+                      "Where-Object Status -eq 'Up' | ForEach-Object { $_.Name })", timeout=30) or []
+    return [data] if isinstance(data, str) else [str(n) for n in data]
+
+
 def ping_cmd(ip: str, timeout_ms: int = 500) -> list[str]:
     return ["ping", "-n", "1", "-w", str(timeout_ms), ip]
 

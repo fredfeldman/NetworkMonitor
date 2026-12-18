@@ -3,6 +3,7 @@ import http.client
 import json
 import threading
 import unittest
+from unittest import mock
 
 from netmonitor.core import store
 from netmonitor.web import app
@@ -94,6 +95,26 @@ class WebTest(DataDirTest):
         self.assertIn("Radarr", store.ignored())
         app.set_ignore({"name": "radarr", "ignore": False})
         self.assertNotIn("Radarr", store.ignored())
+
+    def test_large_responses_arrive_whole(self):
+        # Pages over 64 KB used to stop at 65,280 bytes now and then on Windows (see
+        # Server.shutdown_request). The dashboard page itself is over 64 KB.
+        size = len(app.UI_FILE.read_bytes())
+        self.assertGreater(size, 65536)
+        for _ in range(100):
+            status, page = self.request("GET", "/")
+            self.assertEqual((status, len(page)), (200, size))
+
+
+class CloseTest(unittest.TestCase):
+    def test_waits_for_client_to_hang_up_without_half_closing(self):
+        sock = mock.Mock()
+        sock.recv.side_effect = [b"", AssertionError("read after EOF")]
+        server = mock.Mock(spec=app.Server)
+        app.Server.shutdown_request(server, sock)
+        sock.shutdown.assert_not_called()  # an early FIN is what lost data
+        sock.recv.assert_called_once()
+        server.close_request.assert_called_once_with(sock)
 
 
 if __name__ == "__main__":

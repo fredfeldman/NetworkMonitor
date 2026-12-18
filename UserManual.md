@@ -128,6 +128,7 @@ To add it to the Start menu as well, copy `Network Devices.lnk` from your deskto
 | Malware-domain checks | Alerts when this PC looks up a known malware site (abuse.ch URLhaus) | Get a free Auth-Key at https://auth.abuse.ch/, save it in `data\threat\abusech-auth-key.txt`, then run `python traffic.py update-lists`. Also needs the next row. |
 | DNS lookup checks | Lets the traffic watcher read which sites this PC looks up | Run the watcher as Administrator (below) |
 | Failed-logon checks | Alerts on bursts of wrong Windows passwords | Run the scan as Administrator (below) |
+| Packet sensor (Wireshark) | Reads every DNS lookup as it happens, and the site name of each HTTPS connection with the program that opened it. Checks both against the malware-domain list. Doesn't need Administrator. | See [Packet sensor](#packet-sensor-wireshark) below |
 
 To run a task as Administrator, open an **Administrator** PowerShell and run the command for that task:
 
@@ -138,6 +139,29 @@ Set-ScheduledTask -TaskName netmon-traffic -Principal (New-ScheduledTaskPrincipa
 ```powershell
 Set-ScheduledTask -TaskName netmon -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest)
 ```
+
+#### Packet sensor (Wireshark)
+
+The traffic watcher normally reads the connection table every 5 seconds, so it misses connections that open and close in between, and it sees DNS lookups only through the DNS cache. The packet sensor uses Wireshark's command-line tool, tshark, to read those from the network itself:
+
+- **every DNS lookup** and its answer, checked against the malware-domain and botnet lists
+- **the site name of each HTTPS connection**, with the program that opened it, checked against the malware-domain list.
+
+To turn it on:
+
+1. Install [Wireshark](https://www.wireshark.org/), including **Npcap**. In the Npcap installer, leave "Restrict Npcap driver's access to Administrators only" unticked, or the watcher will need to run as Administrator.
+2. Add this to `netmon.toml`:
+
+   ```toml
+   [traffic]
+   packet_sensor = true
+   ```
+
+3. Restart the traffic watcher. `python traffic.py status` shows `Packet sensor: on` once it's working.
+
+By default it watches every connected network adapter, because a VPN carries the readable traffic on its own adapter. Set `capture_interfaces` to watch only some. It runs tshark with its own settings in `data\tshark`, so your Wireshark profile doesn't affect it.
+
+What it doesn't do: it doesn't read page contents (HTTPS is encrypted), it doesn't record or save packets, and it doesn't see sites that hide their name, such as those using Encrypted Client Hello or HTTP/3 (QUIC). A program that runs for less than a second may have closed before the sensor can name it. The alert then says so.
 
 ## 3. The dashboard
 
@@ -275,6 +299,7 @@ These are labelled **Traffic** in the dashboard.
 | Remote access from the internet | HIGH | Someone on the internet connected to a remote-access service on this PC | As in the scan table |
 | Worm-like spreading | HIGH | An unsigned program contacted 30 or more internet hosts on the same unusual port within a minute | Check the program. Signed programs are skipped, because VPNs and game launchers do this legitimately. |
 | Malware domain | HIGH | This PC looked up a site on the URLhaus list (needs the extras in [2g](#2g-optional-extras)) | Find which program made the lookup, and scan for malware |
+| Encrypted connection to a malware domain | HIGH | A program opened an HTTPS connection to a site on the URLhaus list (needs the packet sensor and an abuse.ch Auth-Key, see [2g](#2g-optional-extras)) | If you don't recognise the program, disconnect the PC from the network and run a malware scan |
 | Exposed service | MEDIUM | Someone on the internet connected to a service on this PC, usually through port forwarding or UPnP | Turn off the port forward, or UPnP on the router, unless you need it |
 | Beaconing | MEDIUM | An unsigned program contacts the same server at a steady rhythm, the way malware checks in with its controller | Many legitimate tools poll on a timer too (TV guide or media downloaders, for example). Ignore it if you know the program. |
 | New unsigned program | MEDIUM | An unsigned program started using the internet. The watcher learns what's normal for its first 10 minutes. | See [An unsigned program started using the internet](#an-unsigned-program-started-using-the-internet) |
@@ -330,6 +355,9 @@ The defaults suit most homes. To change them, copy `netmon.example.toml` to `net
 | `[traffic] fanout_limit` | 30 | Hosts on one port within a minute that count as worm-like spreading |
 | `[traffic] lan_sweep_limit` | 40 | Devices within a minute that count as a network sweep |
 | `[traffic] inscan_ports` | 6 | Services probed within a minute that count as a port scan |
+| `[traffic] packet_sensor` | false | Also read DNS lookups and HTTPS site names with Wireshark's tshark. See [Packet sensor](#packet-sensor-wireshark). |
+| `[traffic] tshark` | empty | Where tshark is. Empty looks on the PATH and in `C:\Program Files\Wireshark`. |
+| `[traffic] capture_interfaces` | empty | Adapters the packet sensor watches, such as `["Wi-Fi"]`. Empty watches every connected adapter. |
 | `[dashboard] host` | `127.0.0.1` | Where the dashboard listens. Anything else makes it reachable from your network and requires a password (`python app.py set-password`). |
 | `[dashboard] port` | 8765 | The dashboard's port |
 | `[dashboard] idle_shutdown` | 150 | Seconds after the window closes before it stops. 0 keeps it running. |
@@ -413,6 +441,7 @@ Setup takes about 20 minutes and is described step by step in [Running netmon on
 | `router.cred` | Your encrypted router login |
 | `manuf` | The manufacturer list |
 | `threat\` | The threat lists, and your abuse.ch Auth-Key if you added one |
+| `tshark\` | The packet sensor's own Wireshark settings (normally empty) |
 
 To back up, copy the `data` folder. The router login in `router.cred` can be decrypted only by your Windows account on this PC, so you'll need to enter it again on another PC.
 
@@ -421,7 +450,7 @@ To back up, copy the `data` folder. The router login in `router.cred` can be dec
 - **Wireshark's website**, at most once a week, to download the manufacturer list
 - **your router**, for the AiProtection check, if you set it up
 
-It never sends your devices, alerts or traffic anywhere.
+It never sends your devices, alerts or traffic anywhere. The packet sensor, if you turn it on, reads only DNS names, HTTPS site names, addresses and ports. It never stores packets.
 
 ## 12. Troubleshooting
 
@@ -432,6 +461,8 @@ It never sends your devices, alerts or traffic anywhere.
 | Scans are overdue | Check the **netmon** task in Task Scheduler. Scans don't run while the PC is asleep. |
 | My own phone keeps showing as new | It uses a private Wi-Fi address that changes. Turn off private addressing for your home network in the phone's Wi-Fi settings, or approve it again. |
 | "DNS lookup checks: needs Administrator" | Expected. See [2g](#2g-optional-extras) to turn DNS checks on. |
+| "Packet sensor: tshark not found" | Install Wireshark, or set `[traffic] tshark` to the full path of `tshark.exe` |
+| "Packet sensor: error: … Admin-only mode" (or another capture error) | Npcap was installed for Administrators only. Reinstall it with that option unticked, or run the watcher as Administrator (see [2g](#2g-optional-extras)). |
 | "0 malware domains" in `traffic.py status` | The URLhaus list needs an abuse.ch Auth-Key. See [2g](#2g-optional-extras). |
 | AiProtection says the router's certificate changed | If you reset or updated the router, enter the login again under **Set up**. If you didn't, something may be impersonating the router: don't enter the login, and check your network. |
 | AiProtection stopped checking after a wrong password | Enter the correct login under **Set up**. It deliberately stops retrying, so it can't lock you out. |

@@ -689,6 +689,9 @@ function renderChecks() {
       ls.urlhaus_key ? "on" : "off"],
     [t.dns_status === "on" ? "ok" : "off", "DNS lookups check", t.dns_status === "on" ? "Checks which sites this PC looked up" : "Needs the watcher to run as Administrator",
       t.dns_status === "on" ? "on" : "off"],
+    ...(t.sensor_status && t.sensor_status !== "off" ? [[t.sensor_status === "on" ? "ok" : "warn", "Packet sensor (Wireshark)",
+      t.sensor_status === "on" ? "Reads every DNS lookup and HTTPS site name on the wire" : t.sensor_status,
+      t.sensor_status === "on" ? "on" : "not working"]] : []),
     ]),
     (() => { const r = data.router || {}, v = r.ok ? r : r.last_good;
       if (!r.configured) return ["off", "Router AiProtection", "Not connected: set it up in the AiProtection panel", "off"];
@@ -991,6 +994,9 @@ function renderWatch() {
       (ls.drop_updated ? `, updated ${ago(ls.drop_updated)}` : "")],
     ["Malware domains", ls.urlhaus_key ? `${fmt(ls.malware_domains)} domains` : "off (needs a free abuse.ch key)"],
     ["DNS checks", t.dns_status === "on" ? "on" : "off (needs the watcher to run as Administrator)"],
+    ["Packet sensor", t.sensor_status === "on"
+      ? `on: ${fmt(t.sensor_counts?.dns || 0)} DNS lookups, ${fmt(t.sensor_counts?.tls || 0)} HTTPS site names read`
+      : t.sensor_status || "off"],
   ];
   if (t.ignored?.length) rows.push(["Ignoring", t.ignored.join(", ")]);
   $("watch").innerHTML = `<h2><span class="dot ${t.running ? "on" : "off"}"></span>${t.running ? "Running" : "Stopped " + ago(t.heartbeat)}</h2>

@@ -147,17 +147,43 @@ The traffic watcher normally reads the connection table every 5 seconds, so it m
 - **every DNS lookup** and its answer, checked against the malware-domain and botnet lists
 - **the site name of each HTTPS connection**, with the program that opened it, checked against the malware-domain list.
 
+Most of what it catches comes from the **malware-domain list**, which needs a free abuse.ch Auth-Key (see the table above). Without the key, it can only check where each lookup points against the botnet and criminal-network lists, and `traffic.py status` shows `0 malware domains`.
+
 To turn it on:
 
-1. Install [Wireshark](https://www.wireshark.org/), including **Npcap**. In the Npcap installer, leave "Restrict Npcap driver's access to Administrators only" unticked, or the watcher will need to run as Administrator.
-2. Add this to `netmon.toml`:
+1. **Install [Wireshark](https://www.wireshark.org/), including Npcap.** In the Npcap installer, leave "Restrict Npcap driver's access to Administrators only" unticked, or the watcher will need to run as Administrator.
+2. **Update Network Monitor.** Version 1.0.0 doesn't include the packet sensor, and older versions ignore the setting without any warning. In the project folder, run:
 
-   ```toml
-   [traffic]
-   packet_sensor = true
+   ```powershell
+   git switch main
    ```
 
-3. Restart the traffic watcher. `python traffic.py status` shows `Packet sensor: on` once it's working.
+   ```powershell
+   git pull
+   ```
+
+   Run every command in this list from the project folder (the one with `traffic.py` in it), because that's where Network Monitor looks for `netmon.toml`.
+3. **Add the malware-domain list**, if you haven't already: get a free Auth-Key at https://auth.abuse.ch/, save it in `data\threat\abusech-auth-key.txt`, then run `python traffic.py update-lists`.
+4. **Turn the sensor on in `netmon.toml`**, in the project folder. If you don't have a `netmon.toml` yet, create one:
+
+   ```powershell
+   Set-Content -Encoding utf8 netmon.toml "[traffic]`npacket_sensor = true"
+   ```
+
+   If you already have a `netmon.toml`, don't run that, because it would replace your settings. Open the file and add `packet_sensor = true` under its `[traffic]` heading (add the heading if it isn't there). Settings files need Python 3.11 or newer.
+5. **Restart the traffic watcher:**
+
+   ```powershell
+   Stop-ScheduledTask -TaskName netmon-traffic; Start-ScheduledTask -TaskName netmon-traffic
+   ```
+
+6. **Check it's working:**
+
+   ```powershell
+   python traffic.py status
+   ```
+
+   Within about 30 seconds this shows `Packet sensor: on`, and how many DNS lookups and HTTPS site names it has read. In the dashboard it appears under **Traffic watcher** on the **Traffic** tab, and as a row on the **Overview**. If the output has no `Packet sensor` line at all, the watcher is still running a version without the sensor: go back to step 2.
 
 By default it watches every connected network adapter, because a VPN carries the readable traffic on its own adapter. Set `capture_interfaces` to watch only some. It runs tshark with its own settings in `data\tshark`, so your Wireshark profile doesn't affect it.
 
@@ -461,6 +487,8 @@ It never sends your devices, alerts or traffic anywhere. The packet sensor, if y
 | Scans are overdue | Check the **netmon** task in Task Scheduler. Scans don't run while the PC is asleep. |
 | My own phone keeps showing as new | It uses a private Wi-Fi address that changes. Turn off private addressing for your home network in the phone's Wi-Fi settings, or approve it again. |
 | "DNS lookup checks: needs Administrator" | Expected. See [2g](#2g-optional-extras) to turn DNS checks on. |
+| `traffic.py status` has no "Packet sensor" line | The watcher is running a version without the packet sensor. Update it and restart the watcher: steps 2 and 5 of [Packet sensor](#packet-sensor-wireshark). |
+| "Packet sensor: off" after setting `packet_sensor = true` | `netmon.toml` isn't being read. Check it's in the project folder (beside `traffic.py`), that the setting is under `[traffic]`, and that Python is 3.11 or newer. Then restart the watcher. |
 | "Packet sensor: tshark not found" | Install Wireshark, or set `[traffic] tshark` to the full path of `tshark.exe` |
 | "Packet sensor: error: … Admin-only mode" (or another capture error) | Npcap was installed for Administrators only. Reinstall it with that option unticked, or run the watcher as Administrator (see [2g](#2g-optional-extras)). |
 | "0 malware domains" in `traffic.py status` | The URLhaus list needs an abuse.ch Auth-Key. See [2g](#2g-optional-extras). |

@@ -490,6 +490,9 @@ def idle_watchdog(server: ThreadingHTTPServer, idle: int) -> None:
             return
 
 
+LINGER_SECONDS = 5  # how long a finished connection waits for the client to hang up
+
+
 class Server(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets a second copy bind the same port, so turn it off there:
     # then a second launch fails to bind and just opens a window on the first one. On Linux
@@ -513,6 +516,22 @@ class Server(ThreadingHTTPServer):
                 tls.close()
             return
         super().finish_request(request, client_address)
+
+    def shutdown_request(self, request):
+        # Let the client read to the end and hang up first, then close. socketserver sends
+        # its FIN (shutdown(SHUT_WR)) straight after the last write, and on some Windows PCs
+        # (seen with Norton Firewall filtering loopback) a response over 64 KB then sometimes
+        # stops at 65,280 bytes and is reset 19 s later: about 1 dashboard page in 50.
+        # Every response sends Content-Length, so clients close as soon as they have it all.
+        try:
+            deadline = time.monotonic() + LINGER_SECONDS
+            while (left := deadline - time.monotonic()) > 0:
+                request.settimeout(left)
+                if not request.recv(4096):
+                    break
+        except OSError:  # client already gone, timed out, or a TLS socket closed above
+            pass
+        self.close_request(request)
 
 
 def configure(bind: str, port: int, tls: bool) -> None:

@@ -118,7 +118,7 @@ class ChecksTest(DataDirTest):
 
     def test_logon_summary(self):
         since = datetime(2026, 12, 17, 9, 0)
-        events = [{"user": "fred", "ip": "203.0.113.5"}] * 4 + [{"user": "admin", "ip": "-"}]
+        events = [{"user": "alex", "ip": "203.0.113.5"}] * 4 + [{"user": "admin", "ip": "-"}]
         sev, msg = scan.summarize_logons(events, since)
         self.assertEqual(sev, "HIGH")
         self.assertIn(f"5 failed {scan.plat.LOGON_KIND}(s)", msg)  # Windows logon / SSH login

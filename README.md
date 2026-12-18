@@ -56,6 +56,7 @@ The scan and dashboard then run as services, with the dashboard reachable from y
 | [docs/raspberry-pi.md](docs/raspberry-pi.md) | Hardware, installing on a Pi, everyday use and security settings |
 | [PLAN.md](PLAN.md) | The roadmap for the Raspberry Pi version |
 | [netmon.example.toml](netmon.example.toml) | Every setting, with its default |
+| [SECURITY.md](SECURITY.md) | How to report a security problem privately |
 
 ## Project layout
 

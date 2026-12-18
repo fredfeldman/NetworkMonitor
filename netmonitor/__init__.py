@@ -1,4 +1,4 @@
-"""netmonitor: home network intrusion monitor (Windows today, Raspberry Pi next).
+"""netmonitor: home network intrusion monitor for Windows and the Raspberry Pi.
 
 Layout:
     core/      config, SQLite storage, alerts, shared helpers

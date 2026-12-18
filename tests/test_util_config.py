@@ -26,9 +26,9 @@ class UtilTest(unittest.TestCase):
         self.assertEqual(plain_ip("2001:db8::1"), "2001:db8::1")
 
     def test_random_mac(self):
-        self.assertTrue(random_mac("52:72:ce:f1:c4:3c"))
+        self.assertTrue(random_mac("52:72:ce:00:00:3c"))
         self.assertTrue(random_mac("de:ad:be:ef:00:01"))
-        self.assertFalse(random_mac("60:cf:84:1e:b7:08"))
+        self.assertFalse(random_mac("60:cf:84:00:00:08"))
         self.assertFalse(random_mac(""))
 
     def test_normalize_mac(self):

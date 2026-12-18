@@ -72,11 +72,11 @@ class WebTest(DataDirTest):
         c.close()
 
     def test_edit_device(self):
-        status, data = self.request("POST", "/api/device", body={"mac": "52-72-CE-00-01-16", "name": "Fred's phone",
+        status, data = self.request("POST", "/api/device", body={"mac": "52-72-CE-00-01-16", "name": "Alex's phone",
                                                                  "status": "trusted", "category": "Phone"})
         self.assertEqual(status, 200)
         dev = next(d for d in json.loads(data)["devices"] if d["mac"] == "52:72:ce:00:01:16")
-        self.assertEqual((dev["name"], dev["status"], dev["category"]), ("Fred's phone", "trusted", "Phone"))
+        self.assertEqual((dev["name"], dev["status"], dev["category"]), ("Alex's phone", "trusted", "Phone"))
 
     def test_bad_requests(self):
         self.assertEqual(self.request("POST", "/api/device", body={"mac": "52:72:ce:00:01:16", "status": "bogus"})[0], 400)

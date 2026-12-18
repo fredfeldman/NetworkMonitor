@@ -43,11 +43,11 @@ class IdentifyTest(DataDirTest):
         self.assertTrue(r["description"].startswith("Router"))
 
     def test_iphone_from_name_and_random_mac(self):
-        md = {"hostname": "Freds-iPhone", "services": ["companion-link"], "instances": [], "txt": {}}
+        md = {"hostname": "Alexs-iPhone", "services": ["companion-link"], "instances": [], "txt": {}}
         r = self.ident("192.168.50.116", "52:72:ce:00:01:16", ports=[62078], md=md)
         self.assertEqual(r["category"], "Phone")
-        self.assertEqual(r["suggested_name"], "Freds-iPhone")
-        self.assertEqual(r["hostname"], "Freds-iPhone")
+        self.assertEqual(r["suggested_name"], "Alexs-iPhone")
+        self.assertEqual(r["hostname"], "Alexs-iPhone")
 
     def test_silent_device(self):
         r = self.ident("192.168.50.50", "5a:00:00:00:00:50", ttl=None)

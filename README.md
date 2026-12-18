@@ -6,6 +6,10 @@ It's written in plain Python 3 with no packages to install. It uses only the too
 
 **Version 1.0.0** · [Quick start](QuickStart.md) · [User manual](UserManual.md) · [Raspberry Pi guide](docs/raspberry-pi.md) · Licence: GPL-3.0-or-later
 
+![The dashboard's Overview tab: devices online, alerts over the last 14 days, router AiProtection status, protection checks and devices by type](docs/images/dashboard.png)
+
+*The Overview tab, shown with example data.*
+
 ## Features
 
 - **Network scan, every 15 minutes.** Alerts on new devices, devices you've marked as not yours coming back, ARP spoofing (a change to your router's hardware address), DNS changes, new programs accepting connections on your PC, and risky services such as Telnet or Remote Desktop.

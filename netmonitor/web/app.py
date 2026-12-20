@@ -32,6 +32,7 @@ from .. import identify, router, scan, traffic
 from ..core import config, store
 from ..core.util import is_loopback, is_public, normalize_mac, now_iso, random_mac
 from ..platform import current as plat
+from ..procs import Procs
 from ..threats import Threats
 from . import auth
 
@@ -113,21 +114,12 @@ def refresh_tasks_forever() -> None:
 
 
 _threats = Threats()
-_proc_cache: dict[int, tuple[str, str]] = {}
-_task_names: dict = {"names": {}, "at": 0.0}
+_procs = Procs()
 
 
 def _proc(pid: int) -> tuple[str, str]:
-    if pid not in _proc_cache:
-        path = plat.process_path(pid) if pid not in plat.SYSTEM_PIDS else ""
-        name = plat.program_name(path) if path else plat.SYSTEM_PIDS.get(pid, "")
-        if not name:
-            if time.time() - _task_names["at"] > 30:
-                _task_names.update(names=plat.process_names(), at=time.time())
-            name = _task_names["names"].get(pid, "") or f"PID {pid}"
-            path = plat.service_path(pid, name)
-        _proc_cache[pid] = (path, name)
-    return _proc_cache[pid]
+    path, name = _procs.get(pid)
+    return path, name or f"PID {pid}"
 
 
 def live_traffic() -> dict:
@@ -139,8 +131,7 @@ def live_traffic() -> dict:
         _threats.load()
     conns = plat.connections()
     alive = {c["pid"] for c in conns}
-    for pid in [p for p in _proc_cache if p not in alive]:
-        del _proc_cache[pid]
+    _procs.prune(alive)
     names = {d.get("last_ip"): (d.get("name") or (d.get("ident") or {}).get("suggested_name") or "")
              for d in store.load_devices().values()}
     net = store.network()

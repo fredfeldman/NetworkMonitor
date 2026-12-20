@@ -289,13 +289,13 @@ def _exe_from_command(cmd: str) -> str:
     return exe if exe.lower().endswith(".exe") and os.path.isabs(exe) else ""
 
 
-def _service_paths() -> dict[int, str]:
-    """PID -> program file for running Windows services, cached for a minute.
+def _service_paths(max_age: float = 60) -> dict[int, str]:
+    """PID -> program file for running Windows services, cached for `max_age` seconds.
 
     Services often run as protected processes we can't open without admin, but the
     service list (with each service's program file) is readable by anyone.
     """
-    if time.time() - _services["at"] > 60:
+    if time.time() - _services["at"] > max_age:
         data = powershell(
             "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Service | "
             "Where-Object { $_.ProcessId -gt 4 -and $_.PathName } | Select-Object ProcessId, PathName)",
@@ -312,8 +312,13 @@ def _service_paths() -> dict[int, str]:
 def service_path(pid: int, name: str) -> str:
     """The program file of service process `pid`, if it matches the running process's
     name (guards against a reused process ID)."""
-    exe = _service_paths().get(pid, "")
-    return exe if exe and name and Path(exe).stem.lower() == name.lower() else ""
+    if not name:
+        return ""
+    for max_age in (60, 5):  # not listed: it may have started since the list was read
+        exe = _service_paths(max_age).get(pid, "")
+        if exe and Path(exe).stem.lower() == name.lower():
+            return exe
+    return ""
 
 
 def program_name(path: str) -> str:

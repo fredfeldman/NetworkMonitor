@@ -74,6 +74,7 @@ The scan and dashboard then run as services, with the dashboard reachable from y
 | `netmonitor/traffic.py` | The traffic watcher |
 | `netmonitor/sniffer.py` | The traffic watcher's optional packet sensor (Wireshark's tshark) |
 | `netmonitor/threats.py` | Threat lists |
+| `netmonitor/procs.py` | Finds the program behind each connection |
 | `netmonitor/identify.py` | Device identification |
 | `netmonitor/router.py` | ASUS AiProtection status |
 | `netmonitor/web/` | The dashboard server and page |

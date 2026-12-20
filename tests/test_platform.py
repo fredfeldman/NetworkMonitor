@@ -1,6 +1,7 @@
 """Parsers for OS tool output, checked against recorded samples."""
 import sys
 import unittest
+from unittest import mock
 
 from netmonitor.platform import linux
 from tests.helpers import fixture
@@ -25,6 +26,19 @@ class WindowsParsersTest(unittest.TestCase):
         self.assertEqual(windows._exe_from_command(r"C:\Windows\system32\svchost.exe -k netsvcs"),
                          r"C:\Windows\system32\svchost.exe")
         self.assertEqual(windows._exe_from_command("svchost.exe -k x"), "")  # not absolute
+
+    def test_service_path_sees_a_service_that_just_started(self):
+        from netmonitor.platform import windows
+        old = [{"ProcessId": 10, "PathName": r"C:\A\other.exe"}]
+        new = old + [{"ProcessId": 1384, "PathName": r'"C:\VPN\vpn-service.exe"'}]
+        with mock.patch.dict(windows._services, {"paths": {}, "at": 0.0}), \
+                mock.patch.object(windows, "powershell", side_effect=[old, new]) as ps:
+            self.assertEqual(windows.service_path(10, "other"), r"C:\A\other.exe")
+            windows._services["at"] -= 10  # the list is 10 s old when the service starts
+            self.assertEqual(windows.service_path(1384, "vpn-service"), r"C:\VPN\vpn-service.exe")
+            # Still guarded against a reused ID, and not re-read for every miss.
+            self.assertEqual(windows.service_path(1384, "malware"), "")
+            self.assertEqual(ps.call_count, 2)
 
     def test_secret_round_trip(self):
         from netmonitor.platform import windows

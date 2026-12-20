@@ -40,6 +40,7 @@ from datetime import datetime
 from .core import config, store
 from .core.util import RESET, SEV_COLOR, is_loopback, is_public, now_iso
 from .platform import current as plat
+from .procs import Procs
 from .scan import REMOTE_ADMIN_PORTS, SUSPICIOUS_REMOTE_PORTS
 from .sniffer import PacketSensor, find_tshark, interface_names
 from .threats import Threats, abusech_key, key_file, refresh_lists
@@ -84,9 +85,7 @@ class Watcher:
         self.ignore: set[str] = {i.lower() for i in store.ignored()}
         self.toasts = toasts and config.get("notify", "desktop")
         self.threats = Threats()
-        self.pids: dict[int, tuple[str, str]] = {}     # pid -> (path, name)
-        self.task_names: dict[int, str] = {}
-        self.task_names_at = 0.0
+        self.procs = Procs()
         self.seen: dict[tuple, float] = {}              # connection tuple -> first seen
         self.beacons: dict[tuple, deque] = defaultdict(lambda: deque(maxlen=12))
         self.fanout: dict[tuple, dict[str, float]] = defaultdict(dict)
@@ -124,16 +123,7 @@ class Watcher:
         self.last_toast = time.time()
 
     def proc(self, pid: int) -> tuple[str, str]:
-        if pid not in self.pids:
-            path = plat.process_path(pid) if pid not in plat.SYSTEM_PIDS else ""
-            name = plat.program_name(path) if path else plat.SYSTEM_PIDS.get(pid, "")
-            if not name:  # protected process we can't open without admin: look its name up
-                if pid not in self.task_names and time.time() - self.task_names_at > 30:
-                    self.task_names, self.task_names_at = plat.process_names(), time.time()
-                name = self.task_names.get(pid, "")
-                path = plat.service_path(pid, name)
-            self.pids[pid] = (path, name)
-        return self.pids[pid]
+        return self.procs.get(pid)
 
     def ignored(self, path: str, name: str) -> bool:
         ig = self.ignore
@@ -183,10 +173,7 @@ class Watcher:
     def tick(self, conns: list[dict] | None = None) -> None:
         now = time.time()
         conns = plat.connections() if conns is None else conns
-        alive_pids = {c["pid"] for c in conns}
-        for pid in list(self.pids):
-            if pid not in alive_pids:
-                del self.pids[pid]
+        self.procs.prune({c["pid"] for c in conns})
         listen_ports = {c["lp"] for c in conns if c["state"] == "LISTEN"}
         current = set()
         internet = 0
@@ -264,8 +251,8 @@ class Watcher:
         self.check_programs(new_programs)
         self.evaluate_patterns(now)
         self.stats = {"connections": len(current), "internet": internet,
-                      "programs_online": len({self.pids[c['pid']][1] for c in conns
-                                              if c["state"] == "ESTABLISHED" and c["pid"] in self.pids
+                      "programs_online": len({self.procs.found[c['pid']][1] for c in conns
+                                              if c["state"] == "ESTABLISHED" and c["pid"] in self.procs.found
                                               and is_public(c["ra"])})}
 
     def learning(self) -> bool:

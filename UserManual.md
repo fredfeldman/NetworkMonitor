@@ -1,6 +1,6 @@
 # Network Monitor user manual
 
-Version 1.0.0
+Version 1.1.0
 
 This manual explains how to set up Network Monitor, read its dashboard, act on its alerts and change its settings. To get going in a few minutes, see the [quick start guide](QuickStart.md). For a short overview of the project, see the [README](README.md). To run it on a Raspberry Pi, see [Running netmon on a Raspberry Pi](docs/raspberry-pi.md).
 
@@ -152,7 +152,7 @@ Most of what it catches comes from the **malware-domain list**, which needs a fr
 To turn it on:
 
 1. **Install [Wireshark](https://www.wireshark.org/), including Npcap.** In the Npcap installer, leave "Restrict Npcap driver's access to Administrators only" unticked, or the watcher will need to run as Administrator.
-2. **Update Network Monitor.** Version 1.0.0 doesn't include the packet sensor, and older versions ignore the setting without any warning. In the project folder, run:
+2. **Update Network Monitor.** The packet sensor needs version 1.1.0 or newer; older versions ignore the setting without any warning. In the project folder, run:
 
    ```powershell
    git switch main

@@ -10,4 +10,4 @@ Layout:
     router     ASUS AiProtection status (`router.py`)
     web/       dashboard server and page (`app.py`)
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"

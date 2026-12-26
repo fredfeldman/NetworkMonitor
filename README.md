@@ -4,7 +4,7 @@ A home-network intrusion monitor for Windows and the Raspberry Pi. It finds ever
 
 It's written in plain Python 3 with no packages to install. It uses only the tools built into Windows (or Linux on the Pi). The one exception is the optional packet sensor, which needs Wireshark.
 
-**Version 1.0.0** · [Quick start](QuickStart.md) · [User manual](UserManual.md) · [Raspberry Pi guide](docs/raspberry-pi.md) · Licence: GPL-3.0-or-later
+**Version 1.1.0** · [Quick start](QuickStart.md) · [User manual](UserManual.md) · [Raspberry Pi guide](docs/raspberry-pi.md) · Licence: GPL-3.0-or-later
 
 ![The dashboard's Overview tab: devices online, alerts over the last 14 days, router AiProtection status, protection checks and devices by type](docs/images/dashboard.png)
 
